@@ -2,7 +2,7 @@
 
 **Design draft · No SDK implementation yet**
 
-This draft defines language-independent SDK behavior. The [v1 extension specification](../docs/v1/index.md) defines the wire contract. JSON examples below describe the model-facing interface shared across implementations.
+This draft defines language-independent SDK behavior. The [v1 extension specification](../docs/v1/index.md) defines the wire contract. JSON examples below describe the results the SDK returns to its caller.
 
 ## 1. Client registration
 
@@ -14,7 +14,11 @@ Apply the protocol defaults before execution. Each omitted flag means true. Use 
 
 ## 2. Server behavior
 
-The host obtains a task-scoped tool registry from the authenticated request. It can enumerate definitions and expose them to a model under names that cannot collide with built-in tools. It resolves the original registered name before dispatch.
+The server SDK exposes the registered tool definitions and invokes tools by their registered names within a task. Any application can call the SDK without a model or an agent loop.
+
+`blocking` controls when a single server SDK invocation returns to its caller. A synchronous invocation waits for settlement. An asynchronous invocation returns after dispatch. The independent `returnsResult` flag determines whether successful execution produces a value.
+
+The harness decides how to schedule calls, manage threads and run inference. For example, it can start two synchronous invocations concurrently. Each waits for its own outcome. The harness also decides which tools to expose to a model, how to map names and when to pass results back.
 
 Validate arguments before dispatch. Validation or dispatch failure produces an error without a usable promise. Successful dispatch alone does not establish execution success.
 
@@ -30,14 +34,14 @@ A caller can stop waiting without canceling the underlying operation. Other wait
 ## 3. Runtime responsibilities
 
 1. For calls requiring a callback, reserve the pending record before publishing the invocation. Look up the task within the authorized scope and key its calls by call ID. Apply the host’s authorization policy to each submission.
-2. Service callbacks independently of blocked agent execution. Concurrent submissions for the same call must settle it at most once.
+2. Keep accepting callbacks while a synchronous invocation waits. Concurrent submissions for the same call must settle it at most once.
 3. Validate and store the winning outcome before acknowledging it. Wake all current waiters and retain the outcome for later readers. Acknowledge identical retries while the outcome is available without generating a second completion event. Reject conflicting outcomes.
 4. Distinguish local dispatch errors, client execution failures, deadline expiry and task closure. Release pending waiters on task closure and stop local timers. A client may still be running.
 5. Keep accepted outcomes discoverable throughout the task, even after a caller reads them. Discard task-scoped registrations at termination.
 
-## 4. Tool results presented to the model
+## 4. Tool invocation results
 
-The server SDK maps call outcomes to the following results. These objects are local to the harness. The client only implements the callback defined in the extension.
+The server SDK returns the following results to its caller. The client sends the callback defined by the extension and never needs to construct these SDK results.
 
 | blocking | returnsResult | Successful initial response |
 | --- | --- | --- |
@@ -60,7 +64,7 @@ A blocking call waits for the same stored outcome internally. Preserve JSON null
 
 ## 5. await_tool_calls
 
-Expose this local system tool when the model can receive promise handles. It makes no A2A request. Scope every lookup to the current task. Only handles from nonblocking calls with returnsResult true are eligible.
+The SDK provides the tool definition and a local operation that callers can invoke directly. The harness decides whether to register it as a system tool for a model. Calling it makes no A2A request. Scope every lookup to the current task. Only handles from nonblocking calls with returnsResult true are eligible.
 
 | Argument | Contract |
 | --- | --- |
@@ -97,9 +101,12 @@ Wait on the remaining handle alone to avoid immediately matching the already com
 {"results":[{"call_id":"call-1","status":"timeout","error":"Tool execution deadline exceeded."}]}
 ```
 
-If the answer depends on a timer, await it before task completion. Return the snapshot as the result of await_tool_calls. Never submit a second model tool result for the original invocation.
+Each call to `await_tool_calls` returns its own snapshot. The original dispatch receipt remains unchanged.
 
 ## 6. SDK acceptance checks
+
+- A direct caller can dispatch a timer and retrieve its result without registering a model tool.
+- With the callback withheld, a synchronous call waits while an asynchronous call returns after dispatch. Neither requires a particular thread model.
 
 - Omitted boolean flags default to true. Explicit false values survive serialization and decoding.
 

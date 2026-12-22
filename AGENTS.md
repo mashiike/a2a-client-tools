@@ -8,16 +8,18 @@ Use `TASK_STATE_INPUT_REQUIRED` as a comparison. If the same question arises for
 
 - **A2A core** owns existing protocol behavior. Inherit those rules. Link to the relevant upstream section when useful. Preserve the original requirement level (for example, SHOULD versus MUST).
 - **Public extension specification** (`docs/`, intended for GitHub Pages) defines what independently written clients and servers need to agree on beyond A2A core. Cover wire fields, defaults, observable behavior, failure semantics and minimal examples. Readers should be able to implement the extension without reading the SDK design.
-- **SDK specification** (`sdk/specification.md`) describes the developer API and runtime choices, including promises, waiters, retries, model-facing results and system tools. Refer to the public specification for the wire contract.
+- **SDK specification** (`sdk/specification.md`) defines language-independent behavior for any caller, including invocation results, promises, retries and local tool operations. Keep language bindings TBD until agreed. Refer to the public specification for the wire contract.
+- **Harness** owns scheduling, threading, parallelism, inference loops, model tool registration and delivery of results to the model. Keep these decisions out of the SDK contract. Check that a caller can use the SDK without an LLM.
 
 ## Examples
 
 - Reference A2A activation rules. SDK header handling and fallback policy belong in the SDK design.
 - Explain where the existing A2A tenant value goes in a new callback method. How the SDK obtains and propagates it is an implementation detail.
-- Document the callback payload and when a result is due in the extension. Keep promise handles and `await_tool_calls` in the SDK.
+- Document the callback payload and when a result is due in the extension. The SDK provides promise handles and the definition and implementation of `await_tool_calls`. The harness chooses whether to expose it to a model.
+- `blocking` controls when one server SDK invocation returns to its caller. The harness may run multiple blocking calls concurrently.
 
 ## Review checklist
 
-- Identify the layer for each finding. Distinguish a core violation, an extension ambiguity and an SDK implementation concern. Missing repetition of a core rule alone is not a protocol defect.
+- Identify the layer for each finding. Distinguish a core violation, an extension ambiguity an SDK concern and a harness policy decision. Missing repetition of a core rule alone is not a protocol defect.
 - For a proposed wire change, give a concrete interoperability case. Avoid speculative fields and new mechanisms without a current use case.
 - Keep public examples consistent with the wire contract. Check SDK examples separately when affected.

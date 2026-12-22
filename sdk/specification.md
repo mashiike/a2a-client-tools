@@ -2,67 +2,42 @@
 
 **Design draft · No SDK implementation yet**
 
-This document defines the proposed developer experience for a Go server and a browser client. The [v1 extension specification](../docs/v1/index.md) owns wire formats, validation rules and deadlines. The interfaces below are illustrative. Other implementations can interoperate without exposing these APIs.
+This draft defines language-independent SDK behavior. The [v1 extension specification](../docs/v1/index.md) defines the wire contract. JSON examples below describe the model-facing interface shared across implementations.
 
 ## 1. Client registration
 
 A client associates each definition with one local handler before starting a task. The SDK snapshots the catalog at task creation and sends only the definitions. Registration rejects duplicate names and invalid schemas. Handlers and device credentials stay local.
 
-```js
-// Browser pseudocode. timerDefinition is the catalog entry from the protocol example.
-client.register(timerDefinition, async ({ seconds }, { signal }) => {
-  const start = performance.now()
-  await sleep(seconds * 1000, signal)
-  return Math.round(performance.now() - start)
-})
-```
+By default the client SDK executes calls only on the stream that registered the tools. It treats history and subscriptions as read-only. Applications can choose another execution policy, such as displaying a toast on every subscribed device. Each executor checks the task, reserves the call ID locally before scheduling work, validates arguments and enforces local permissions. Handlers run independently of stream consumption.
 
-By default the browser SDK executes calls only on the stream that registered the tools. It treats history and subscriptions as read-only. Applications can choose another execution policy, such as displaying a toast on every subscribed device. Each executor checks the task, reserves the call ID locally before scheduling work, validates arguments and enforces local permissions. Handlers run independently of stream consumption.
+Apply the protocol defaults before execution. Each omitted flag means true. Use the registered timeoutMs as a server-side deadline hint only. Preserve JSON null as a value. A missing value is distinct from JSON null. A handler failure, denied permission or invalid handler output becomes a sanitized tool failure. When neither flag is set, report errors locally only. Otherwise submit the outcome automatically. Retry transport failures with the original outcome and bounded backoff while the task is active. Stop on expiry or rejection. Never rerun the handler to retry delivery.
 
-Apply the protocol defaults before execution. Each omitted flag means true. Use the registered timeoutMs as a server-side deadline hint only. Preserve JSON null as a value. Undefined is a missing value. A thrown exception, denied permission or invalid handler output becomes a sanitized tool failure. When neither flag is set, report errors locally only. Otherwise submit the outcome automatically. Retry transport failures with the original outcome and bounded backoff while the task is active. Stop on expiry or rejection. Never rerun the handler to retry delivery.
-
-## 2. Server interface
+## 2. Server behavior
 
 The host obtains a task-scoped tool registry from the authenticated request. It can enumerate definitions and expose them to a model under names that cannot collide with built-in tools. It resolves the original registered name before dispatch.
 
-Proposed Go API, with supporting types omitted:
+Validate arguments before dispatch. Validation or dispatch failure produces an error without a usable promise. Successful dispatch alone does not establish execution success.
 
-```go
-type Tools interface {
-    Definitions() []Definition
-    Invoke(ctx context.Context, name string, args json.RawMessage) (Call, error)
-    Lookup(callID string) (Call, error)
-}
-
-type Call interface {
-    ID() string
-    Status() Status
-    Await(ctx context.Context) (json.RawMessage, error)
-}
-```
-
-| returnsResult | blocking | Invoke returns | Await on the returned handle |
+| returnsResult | blocking | When control returns | Outcome available to the caller |
 | --- | --- | --- | --- |
-| false | false | Dispatched handle | ErrNoCallback |
-| true | false | Pending or already settled handle | Wait for the value or return a stored outcome |
-| false | true | Settled handle | Return nil on success |
-| true | true | Settled handle | Return the stored value |
+| false | false | After dispatch | Dispatch receipt only |
+| true | false | After dispatch | Task-local promise for the eventual result |
+| false | true | After settlement | Completion without a value, or an error |
+| true | true | After settlement | A JSON value, including null, or an error |
 
-Invoke validates the request before sending. Validation and dispatch failures return a nil handle and an error. Once dispatched, blocking calls wait internally using Await and return the handle alongside any wait error. Nonblocking calls return immediately after dispatch. A dispatched handle alone never establishes client success.
-
-Await distinguishes an absent value (nil bytes) from JSON null (the bytes of `null`). It supports repeated and concurrent reads. An expired wait context cancels only that wait. It leaves the underlying call available via Lookup until the task ends. A tool deadline expires the call itself. Lookup never crosses task boundaries.
+A caller can stop waiting without canceling the underlying operation. Other waiters continue independently. Repeated reads of a settled call yield the same outcome within its task. The tool deadline expires the call itself.
 
 ## 3. Runtime responsibilities
 
-1. Reserve the pending record before publishing an invocation. Look up the task within the authorized scope and key its calls by call ID. Apply the host’s authorization policy to each submission.
-2. Service callbacks independently of blocked agent execution. Never hold a registry lock across stream I/O or a wait. In a multi-instance deployment, route callbacks to the owner or use shared state with atomic settlement.
+1. For calls requiring a callback, reserve the pending record before publishing the invocation. Look up the task within the authorized scope and key its calls by call ID. Apply the host’s authorization policy to each submission.
+2. Service callbacks independently of blocked agent execution. Concurrent submissions for the same call must settle it at most once.
 3. Validate and store the winning outcome before acknowledging it. Wake all current waiters and retain the outcome for later readers. Acknowledge identical retries while the outcome is available without generating a second completion event. Reject conflicting outcomes.
 4. Distinguish local dispatch errors, client execution failures, deadline expiry and task closure. Release pending waiters on task closure and stop local timers. A client may still be running.
 5. Keep accepted outcomes discoverable throughout the task, even after a caller reads them. Discard task-scoped registrations at termination.
 
 ## 4. Tool results presented to the model
 
-The server SDK maps Call handles to the following results. These objects are local to the harness. The browser only implements the callback defined in the extension.
+The server SDK maps call outcomes to the following results. These objects are local to the harness. The client only implements the callback defined in the extension.
 
 | blocking | returnsResult | Successful initial response |
 | --- | --- | --- |
@@ -126,14 +101,21 @@ If the answer depends on a timer, await it before task completion. Return the sn
 
 ## 6. SDK acceptance checks
 
-- With default browser settings, replaying a notification or opening a second subscription does not run the handler again.
+- Omitted boolean flags default to true. Explicit false values survive serialization and decoding.
+
+- With the default client policy, replaying a notification or opening a second subscription does not run the handler again.
 
 - A zero-budget read leaves a slow call pending. A later read returns its value.
 - A tool deadline yields timeout for both a blocking invocation and a promise read.
 - A failure satisfies any. An all snapshot preserves input order even after reverse completion.
 
-- A callback arriving before Invoke returns is observable through the handle.
+- A callback arriving before dispatch returns is observable on the first promise read.
 - Two concurrent waiters receive the same value even if a third stops waiting.
 - A blocked animation leaves the stream reader free to process a toast.
 - A failed acknowledgement triggers resubmission without a second handler invocation.
-- Task cancellation releases blocked calls and prevents reuse of their IDs in another task registry.
+- Task cancellation releases blocked calls. A lookup in a different task cannot retrieve the canceled task’s outcome, even if both tasks use the same call ID.
+
+## 7. Language and runtime bindings — TBD
+
+- Go server SDK — TBD. Public types, method signatures, error representation, context handling and A2A SDK integration.
+- Browser client SDK — TBD. Handler registration API, asynchronous return types, cancellation primitives and transport integration.

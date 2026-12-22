@@ -46,7 +46,7 @@ Agent Card excerpt for a server supporting all four combinations on its JSON-RPC
 }
 ```
 
-Clients MUST verify support before relying on tools. For both the initial request and each callback, use the same JSON-RPC endpoint and authenticated client session with these HTTP headers:
+Clients MUST verify support before relying on tools. [A2A extension activation](https://a2a-protocol.org/latest/topics/extensions/) applies to each request. For both the initial request and each callback, use the same JSON-RPC endpoint and authenticated client session with these HTTP headers:
 
 ```http
 A2A-Version: 1.0
@@ -156,6 +156,8 @@ Only the registering client on the original live stream MAY execute an invocatio
 ## 4. SubmitClientToolResult
 
 For the timer above, copy t1 from statusUpdate.taskId and call-1 from the invocation data. Send a separate HTTP POST to the same endpoint as soon as the handler settles. Do not wait for the stream to close. The client does not send a new SendMessage or write into the SSE response.
+
+The [A2A AgentInterface](https://a2a-protocol.org/latest/specification/) routing rule also applies to this extension method. If the selected interface specifies `tenant`, include that value in `params.tenant` alongside `taskId`, just as in `SendStreamingMessage`. The examples assume an interface without `tenant`.
 
 Example headers for an endpoint at /a2a (use the original session credentials):
 

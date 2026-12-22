@@ -4,7 +4,7 @@
 
 A browser can start a timer while an agent continues working. When the timer expires, the browser reports the elapsed time. The agent can use that value later without asking the user for another message. A toast uses the same invocation format and needs no return trip.
 
-The client defines and executes tools. The server chooses when to invoke them. Only definitions, arguments and outcomes cross the wire. This document defines a message profile and one extension operation. It adds no task states. Model APIs, futures, polling tools and scheduling within the agent are implementation choices.
+A client offers tools for a task. The server requests an invocation in a WORKING update. When a reply is due, a client submits it in a separate RPC. Like a request for input, the invocation asks the client to respond. The task can continue while the response is outstanding.
 
 This is an independent proposal maintained outside the A2A project. The key words MUST, MUST NOT, SHOULD and MAY have the meanings defined by [BCP 14](https://www.rfc-editor.org/rfc/rfc8174). The [A2A specification](https://a2a-protocol.org/latest/specification/) governs the enclosing messages and transport. All extension fields and the callback method below are proposed here.
 
@@ -21,7 +21,7 @@ Both flags are optional JSON booleans. Each independently defaults to true when 
 
 **Dispatch** means the server handed the invocation to the outbound stream. It proves neither delivery nor execution. A failed dispatch MUST NOT be treated as a successful tool execution.
 
-**Blocking** applies only to the calling operation. Independent work and callback handling MUST remain possible. A blocking call also unblocks on failure, expiry or cancellation. The server MUST correlate each accepted outcome with its taskId and callId, even when calls complete out of order.
+**Blocking** applies to the calling operation. Failure, expiry or cancellation also releases it. Other work can continue.
 
 A callback is required if either flag is true. Failure replaces the successful callback in any of these three cases. With both flags false the client MUST NOT send a callback, even on failure.
 
@@ -46,7 +46,7 @@ Agent Card excerpt for a server supporting all four combinations on its JSON-RPC
 }
 ```
 
-Clients MUST verify support before relying on tools. [A2A extension activation](https://a2a-protocol.org/latest/topics/extensions/) applies to each request. For both the initial request and each callback, use the same JSON-RPC endpoint and authenticated client session with these HTTP headers:
+Use [A2A extension activation](https://a2a-protocol.org/latest/topics/extensions/) for the initial request and each callback. Both use the same JSON-RPC endpoint and these headers:
 
 ```http
 A2A-Version: 1.0
@@ -91,13 +91,13 @@ The client requests an SSE response for SendStreamingMessage. The initial messag
 
 The tools array MUST be nonempty. Each tool requires a unique, case-sensitive, nonempty string name, a string description, and an inputSchema for object arguments. Optional timeoutMs is a positive integer in milliseconds. It suggests how long the server should allow for a callback. The server MAY cap this value and uses its own default when omitted. Ignore it when both flags are false. Schemas use [JSON Schema 2020-12](https://json-schema.org/draft/2020-12). Implementations MUST reject external schema references and MUST NOT fetch them.
 
-The server MUST reject invalid catalogs atomically with JSON-RPC Invalid params (-32602). Client tools MUST NOT shadow privileged server tools. The server can use separate namespaces internally. A server accepting a catalog MUST create a task before invoking tools.
+Reject an invalid catalog with JSON-RPC Invalid params (-32602). The server MUST create a task before invoking tools.
 
 ## 3. Invocation
 
 ### Reading the live stream
 
-POST the request in section 2 with `Accept: text/event-stream`. Keep reading the HTTP 200 response as SSE. Parse complete events separated by a blank line, joining their data lines before JSON decoding. HTTP chunks can split an event or contain several events. The server sends JSON-RPC responses to the original request, not reverse RPC requests.
+POST the request in section 2 with `Accept: text/event-stream`. Each SSE event carries a JSON-RPC response to the streaming request.
 
 The first event establishes the task. The second requests the timer. Both carry the same request ID.
 
@@ -113,8 +113,8 @@ data: {"jsonrpc":"2.0","id":"request-1","result":{"statusUpdate":{"taskId":"t1",
 1. Match the JSON-RPC id to the streaming request. Handle an error envelope as an RPC failure. Save result.task.id and contextId from the initial task.
 2. Inspect result.statusUpdate.status.message on WORKING updates for that task and context. Ordinary text, artifacts and unrelated progress go to the normal A2A handler.
 3. Require ROLE_AGENT, matching identifiers, the exact extension URI in message.extensions and a single part with `data.type == "client_tool_call"`. Never execute instructions parsed from text.
-4. Read callId, name and arguments from that part's data. Look up the definition in the original catalog. Reject unknown tools locally. For a recognized call, reserve its ID and check arguments and local permissions before invoking the handler. Report validation or permission failure as failed when a callback is due.
-5. Run the handler while continuing to read SSE. Consult the saved flags to decide whether to submit a result. Even a blocking call leaves the stream reader free.
+4. Read callId, name and arguments from that part’s data. The application decides which clients should act. A client selected to execute the call checks the registered definition and local permissions.
+5. Use the flags in that definition to decide whether to reply. If execution fails or permission is denied, report failure when a callback is due.
 
 ### Decoded invocation
 
@@ -147,11 +147,9 @@ The server emits a TaskStatusUpdateEvent in TASK_STATE_WORKING. The following is
 }
 ```
 
-Each invocation message contains exactly one data part. The type above, a nonempty opaque callId unique within the task, the registered name and an arguments object are required. Both parties MUST validate arguments against inputSchema before use. The server MUST register pending calls before dispatch to handle immediate callbacks.
+Each invocation requires exactly one data part with the type shown above, a nonempty opaque string callId unique within the task, the registered name and an arguments object matching inputSchema.
 
-For calls requiring a callback, the server starts its effective deadline at dispatch. The deadline bounds waiting and does not guarantee that local execution stops.
-
-Only the registering client on the original live stream MAY execute an invocation. History, snapshots and subscription streams MUST NOT trigger execution. The client MUST deduplicate by taskId and callId before starting work. The server MUST restrict task visibility to authorized viewers and MUST NOT assume invocation arguments are private to one subscriber. If the transport cannot distinguish the executing client session, the server MUST decline registration.
+A notification can reach multiple subscribers. Receiving it does not grant execution or submission rights. Applications decide how to handle duplicate deliveries, disconnections and replay. The extension makes no delivery or exactly-once execution guarantee.
 
 ## 4. SubmitClientToolResult
 
@@ -159,7 +157,7 @@ For the timer above, copy t1 from statusUpdate.taskId and call-1 from the invoca
 
 The [A2A AgentInterface](https://a2a-protocol.org/latest/specification/) routing rule also applies to this extension method. If the selected interface specifies `tenant`, include that value in `params.tenant` alongside `taskId`, just as in `SendStreamingMessage`. The examples assume an interface without `tenant`.
 
-Example headers for an endpoint at /a2a (use the original session credentials):
+Example headers for an endpoint at /a2a:
 
 ```http
 POST /a2a HTTP/1.1
@@ -218,26 +216,19 @@ Example params for a failed timer:
 }
 ```
 
-The server MUST authenticate and authorize the submitting session against the original registration before looking up or disclosing outcomes. A call ID alone grants no authority. Use these JSON-RPC errors for rejected submissions after authentication:
+The agent applies its A2A authorization policy to this method. Knowing a taskId and callId does not authorize a submission. Invalid parameters, including a callback when both flags are false, yield JSON-RPC Invalid params (-32602).
 
-| Code | Meaning |
-| --- | --- |
-| -32602 | Invalid parameters, callback forbidden by the flags |
-| -32080 | Unknown task or call, or a different client session |
-| -32081 | Conflicting outcome for a settled call |
-| -32082 | Expired call or closed task with no previously accepted outcome for this call |
+## 5. Matching results to calls
 
-## 5. Races, retries and task lifetime
+Each (taskId, callId) identifies one logical call. The server MUST match replies by this pair, regardless of arrival order. At most one outcome can settle a call. A repeat submission MUST NOT replace the accepted outcome or complete the call again. A malformed submission does not settle it.
 
-The first valid outcome or expiry wins atomically. A malformed submission leaves a pending call open. If the acknowledgement is lost, the client MAY retry with the same params and a fresh request id. While the call record is retained, the server MUST acknowledge identical retries without repeating effects and reject conflicting submissions. Compare decoded JSON values, ignoring object member order. Retain accepted records at least until task termination. After eviction, return unknown call.
+The callback deadline runs from dispatch. Expiry ends the wait and says nothing about whether the tool ran. Blocking calls must settle or expire before successful task completion. Nonblocking calls do not keep the task alive. A late reply cannot reopen a closed call or task.
 
-At the deadline the server MUST expire any pending call. Final task completion MUST wait for blocking calls to settle or expire. Task cancellation or failure MUST close pending calls immediately. Nonblocking calls do not keep a task alive. A terminal task closes all pending calls. Late callbacks MUST NOT reopen it.
-
-Status delivery is best effort. A disconnected stream can lose invocations. This draft provides no replay, remote cancellation or exactly-once execution guarantee. Clients SHOULD stop outstanding work on cancellation where possible. Applications requiring durable side effects need additional safeguards.
+Reject unknown calls, conflicting outcomes and attempts to settle expired or closed calls with a JSON-RPC error. An identical repeat of an accepted outcome may be acknowledged again.
 
 ## 6. Trust boundaries
 
-Clients MUST allow only locally registered operations and enforce local policy for each invocation. A server cannot grant itself device permissions. Servers MUST treat descriptions, schemas, results and errors as untrusted data. Both parties SHOULD bound catalog size, payload size, concurrency and execution time. Use authenticated, encrypted transport and avoid secrets in task history.
+Clients validate arguments against the local definition and enforce local permissions. Servers treat client definitions and results as untrusted input. Invocation arguments may be visible to other authorized subscribers.
 
 ## 7. Interoperability checks
 
@@ -246,6 +237,6 @@ Clients MUST allow only locally registered operations and enforce local policy f
 - A blocking animation succeeds with status completed and no result field.
 - A blocking window-size query rejects a missing required result.
 - Two timers can finish in reverse order without exchanging results.
-- A duplicate event runs once, and a retried submission has no additional effect.
-- A second subscriber cannot settle the original client's pending call.
+- Two different replies to one call cannot produce two outcomes.
+- An unauthorized submission leaves the call open for an authorized reply.
 - Loss of a blocking invocation releases the caller at the deadline without requesting user input.

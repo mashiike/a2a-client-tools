@@ -17,7 +17,7 @@ client.register(timerDefinition, async ({ seconds }, { signal }) => {
 })
 ```
 
-The stream reader checks the task and session, reserves the call ID before scheduling work, validates arguments and applies local permission checks. It runs handlers independently of stream consumption, including blocking handlers. Never execute a call from replayed history or a subscription.
+By default the browser SDK executes calls only on the stream that registered the tools. It treats history and subscriptions as read-only. Applications can choose another execution policy, such as displaying a toast on every subscribed device. Each executor checks the task, reserves the call ID locally before scheduling work, validates arguments and enforces local permissions. Handlers run independently of stream consumption.
 
 Apply the protocol defaults before execution. Each omitted flag means true. Use the registered timeoutMs as a server-side deadline hint only. Preserve JSON null as a value. Undefined is a missing value. A thrown exception, denied permission or invalid handler output becomes a sanitized tool failure. When neither flag is set, report errors locally only. Otherwise submit the outcome automatically. Retry transport failures with the original outcome and bounded backoff while the task is active. Stop on expiry or rejection. Never rerun the handler to retry delivery.
 
@@ -54,9 +54,9 @@ Await distinguishes an absent value (nil bytes) from JSON null (the bytes of `nu
 
 ## 3. Runtime responsibilities
 
-1. Reserve the pending record before publishing an invocation. Use the task and call IDs as the key and bind the record to the originating client session.
+1. Reserve the pending record before publishing an invocation. Look up the task within the authorized scope and key its calls by call ID. Apply the host’s authorization policy to each submission.
 2. Service callbacks independently of blocked agent execution. Never hold a registry lock across stream I/O or a wait. In a multi-instance deployment, route callbacks to the owner or use shared state with atomic settlement.
-3. Validate and store the winning outcome before acknowledging it. Wake all current waiters and retain the outcome for later readers. A retry must not generate a second completion event.
+3. Validate and store the winning outcome before acknowledging it. Wake all current waiters and retain the outcome for later readers. Acknowledge identical retries while the outcome is available without generating a second completion event. Reject conflicting outcomes.
 4. Distinguish local dispatch errors, client execution failures, deadline expiry and task closure. Release pending waiters on task closure and stop local timers. A client may still be running.
 5. Keep accepted outcomes discoverable throughout the task, even after a caller reads them. Discard task-scoped registrations at termination.
 
@@ -125,6 +125,8 @@ Wait on the remaining handle alone to avoid immediately matching the already com
 If the answer depends on a timer, await it before task completion. Return the snapshot as the result of await_tool_calls. Never submit a second model tool result for the original invocation.
 
 ## 6. SDK acceptance checks
+
+- With default browser settings, replaying a notification or opening a second subscription does not run the handler again.
 
 - A zero-budget read leaves a slow call pending. A later read returns its value.
 - A tool deadline yields timeout for both a blocking invocation and a promise read.

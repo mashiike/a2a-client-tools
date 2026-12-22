@@ -2,6 +2,8 @@
 
 Keep the extension small. Before adding a requirement, identify who needs to agree on it and what would fail without it.
 
+Use `TASK_STATE_INPUT_REQUIRED` as a comparison. If the same question arises for ordinary A2A input, explain what changes for a nonblocking invocation before adding a rule. For example, concurrent calls need a correlation ID. Choosing which subscriber acts is application policy. Document SDK defaults as defaults.
+
 ## Where a rule belongs
 
 - **A2A core** owns existing protocol behavior. Inherit those rules. Link to the relevant upstream section when useful. Preserve the original requirement level (for example, SHOULD versus MUST).

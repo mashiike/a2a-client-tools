@@ -6,9 +6,11 @@ This draft defines language-independent SDK behavior. The [v1 extension specific
 
 ## 1. Client registration
 
-A client associates each definition with one local handler before starting a task. The SDK snapshots the catalog at task creation and sends only the definitions. Registration rejects duplicate names and invalid schemas. Handlers and device credentials stay local.
+Associate each tool with a local handler. Send only the definitions being added or replaced for this task. Reject duplicate names within one update and invalid schemas. Handlers and device credentials stay local.
 
-By default the client SDK executes calls only on the stream that registered the tools. It treats history and subscriptions as read-only. Applications can choose another execution policy, such as displaying a toast on every subscribed device. Each executor checks the task, reserves the call ID locally before scheduling work, validates arguments and enforces local permissions. Handlers run independently of stream consumption.
+Apply accepted updates by name. Capture the effective definition for each invocation so replacing a tool cannot change an outstanding promise, its deadline or its expected result.
+
+By default the client SDK executes calls only on the initiating task stream. It treats history and subscriptions as read-only. Applications can choose another execution policy, such as displaying a toast on every subscribed device. Each executor checks the task, reserves the call ID locally before scheduling work, validates arguments and enforces local permissions. Handlers run independently of stream consumption.
 
 Apply the protocol defaults before execution. Each omitted flag means true. Use the registered timeoutMs as a server-side deadline hint only. Preserve JSON null as a value. A missing value is distinct from JSON null. A handler failure, denied permission or invalid handler output becomes a sanitized tool failure. When neither flag is set, report errors locally only. Otherwise submit the outcome automatically. Retry transport failures with the original outcome and bounded backoff while the task is active. Stop on expiry or rejection. Never rerun the handler to retry delivery.
 
@@ -104,6 +106,8 @@ Wait on the remaining handle alone to avoid immediately matching the already com
 Each call to `await_tool_calls` returns its own snapshot. The original dispatch receipt remains unchanged.
 
 ## 6. SDK acceptance checks
+
+- Replace an asynchronous timer while its promise is pending. Omitting blocking in the new definition makes the next call synchronous. The original promise still resolves independently.
 
 - A direct caller can dispatch a timer and retrieve its result without registering a model tool.
 - With the callback withheld, a synchronous call waits while an asynchronous call returns after dispatch. Neither requires a particular thread model.

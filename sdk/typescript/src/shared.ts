@@ -138,7 +138,7 @@ export function compileCatalog(tools: unknown): Map<string, RegisteredTool> {
     }
     checkReferences(inputSchema);
     // Give each schema its own registry. IDs may legitimately repeat between tools.
-    const checker = new Ajv2020({ strict: false, ownProperties: true });
+    const checker = new Ajv2020({ strict: false, ownProperties: true, validateFormats: false });
     const schema = structuredClone(inputSchema);
     const validate = checker.compile(schema);
     const definition: ToolDefinition = { name, description, inputSchema: schema };

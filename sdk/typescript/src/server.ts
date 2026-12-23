@@ -141,7 +141,7 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
 
   const tasks = new Map<string, TaskTools>();
   const admitted = new WeakMap<ServerCallContext, Map<string, RegisteredTool>>();
-  const requests = new WeakMap<RequestContext, string>();
+  const requests = new WeakMap<RequestContext, { key: string; task: TaskTools | undefined }>();
 
   async function authorizedScope(context: ServerCallContext, taskId: string): Promise<AuthorizedScope | undefined> {
     const owner = await authorize(context, taskId);
@@ -167,16 +167,18 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
     const scope = await authorizedScope(context.context, context.taskId);
     if (!scope) return;
     const key = taskKey(scope, context.taskId);
+    if (requests.has(context)) return scope;
     if (!context.task && !tasks.has(key)) {
       tasks.set(key, { catalog: admitted.get(context.context) ?? new Map(), calls: new Map() });
+      admitted.delete(context.context);
     }
-    requests.set(context, key);
+    requests.set(context, { key, task: tasks.get(key) });
     return scope;
   }
 
   function getTask(context: RequestContext): TaskTools | undefined {
-    const key = requests.get(context);
-    if (key !== undefined) return tasks.get(key);
+    const registration = requests.get(context);
+    if (registration && tasks.get(registration.key) === registration.task) return registration.task;
   }
 
   function definitions(context: RequestContext): readonly Readonly<ToolDefinition>[] {
@@ -196,8 +198,12 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
     if (!task || !tool || !context.context.activatedExtensions?.includes(EXTENSION_URI)) {
       return failed("Client tool is unavailable.");
     }
-    if (!isObject(args) || !isJson(args) || !tool.validate(args)) {
-      return failed("Invalid tool arguments.");
+    try {
+      if (!isObject(args) || !isJson(args) || !tool.validate(args)) {
+        return failed("Invalid tool arguments.");
+      }
+    } catch {
+      return failed("Tool arguments could not be validated.");
     }
 
     const callId = randomUUID();
@@ -353,9 +359,9 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
         }
         const scope = await authorizedScope(context, params.taskId);
         if (!scope) throw new SubmissionError(-32001, "Tool call is unavailable.");
-        acceptResult(scope, params);
         context.addActivatedExtension(EXTENSION_URI);
         res.setHeader("A2A-Extensions", EXTENSION_URI);
+        acceptResult(scope, params);
         res.json({ jsonrpc: "2.0", id, result: {} });
       } catch (error) {
         const rpcError = error instanceof SubmissionError

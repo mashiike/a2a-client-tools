@@ -161,7 +161,9 @@ export function createClientToolsClient(options: ClientOptions) {
   }
 
   function prepare(message: Message, tools: readonly LocalTool[], settings: PrepareOptions = {}): PreparedClientTools {
-    const initiating = !message.taskId;
+    const expectedTaskId = message.taskId;
+    const expectedContextId = message.contextId;
+    const initiating = !expectedTaskId;
     const catalog = compileCatalog(tools.map(tool => tool.definition));
     const handlers = new Map(tools.map(tool => [
       tool.definition.name, { handle: tool.handle, allow: tool.allow }
@@ -207,7 +209,7 @@ export function createClientToolsClient(options: ClientOptions) {
       const tool = registered.definition;
       const callback = expectsCallback(tool);
       const started = performance.now();
-      const budget = Math.min(tool.timeoutMs ?? 30000, 30000);
+      const budget = tool.timeoutMs ?? 30000;
       const key: { taskId: string; callId: string; tenant?: string } = { taskId: call.taskId, callId: call.callId };
       if (settings.tenant !== undefined) key.tenant = settings.tenant;
       let submission: Submission;
@@ -236,8 +238,8 @@ export function createClientToolsClient(options: ClientOptions) {
 
       for (let attempt = 0; attempt < 4 && !controller.signal.aborted; attempt++) {
         const remaining = budget - (performance.now() - started);
-        if (remaining <= 0) break;
-        const timed = combineSignals(controller.signal, Math.min(remaining, 2000));
+        if (attempt > 0 && remaining <= 0) break;
+        const timed = combineSignals(controller.signal, attempt === 0 ? 2000 : Math.min(remaining, 2000));
         try {
           const requestOptions: { headers?: HeadersInit; signal: AbortSignal } = { signal: timed.signal };
           if (settings.headers !== undefined) requestOptions.headers = settings.headers;
@@ -261,7 +263,7 @@ export function createClientToolsClient(options: ClientOptions) {
       if (payload?.$case === "task" && task === undefined) {
         const { id, contextId, status } = payload.value;
         if (isNonempty(id) && isNonempty(contextId) &&
-          (!message.taskId || id === message.taskId) && (!message.contextId || contextId === message.contextId)) {
+          (!expectedTaskId || id === expectedTaskId) && (!expectedContextId || contextId === expectedContextId)) {
           task = { id, contextId };
           if (isTerminal(status?.state)) stop();
         }

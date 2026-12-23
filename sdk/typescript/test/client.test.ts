@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Message, StreamResponse } from "@a2a-js/sdk";
+import { createClientToolsClient, ToolExecutionError } from "../src/client.js";
+import { EXTENSION_URI, SUBMIT_METHOD } from "../src/shared.js";
+
+const message = Message.fromJSON({
+  messageId: "m1", role: "ROLE_USER", parts: [{ text: "Run probes." }], metadata: { caller: "example" }
+});
+const initial = StreamResponse.fromJSON({
+  task: { id: "t1", contextId: "c1", status: { state: "TASK_STATE_WORKING" } }
+});
+const invocation = StreamResponse.fromJSON({
+  statusUpdate: {
+    taskId: "t1",
+    contextId: "c1",
+    status: {
+      state: "TASK_STATE_WORKING",
+      message: {
+        messageId: "m2",
+        taskId: "t1",
+        contextId: "c1",
+        role: "ROLE_AGENT",
+        extensions: [EXTENSION_URI],
+        parts: [{ data: { type: "client_tool_call", callId: "call-1", name: "probe", arguments: { value: null } } }]
+      }
+    }
+  }
+});
+const definition = {
+  name: "probe",
+  description: "Return the supplied value when released.",
+  inputSchema: { type: "object", required: ["value"] },
+  blocking: false
+};
+
+test("S05 replays no handler while retrying an ambiguous acknowledgement", { timeout: 2000 }, async () => {
+  const attempts: Array<{ id: string; params: unknown }> = [];
+  let resolveAck: () => void = () => {};
+  const ack = new Promise<void>(resolve => { resolveAck = resolve; });
+  const client = createClientToolsClient({
+    endpoint: "https://agent.example/a2a",
+    tenant: "t",
+    headers: { "A2A-Extensions": "https://example.org/other" },
+    fetch: async (_input, init) => {
+      const request = JSON.parse(String(init?.body));
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get("A2A-Version"), "1.0");
+      assert.deepEqual(headers.get("A2A-Extensions")?.split(",").map(value => value.trim()), ["https://example.org/other", EXTENSION_URI]);
+      assert.equal(request.method, SUBMIT_METHOD);
+      attempts.push(request);
+      if (attempts.length === 1) throw new TypeError("Connection lost");
+      resolveAck();
+      return Response.json({ jsonrpc: "2.0", id: request.id, result: {} });
+    }
+  });
+  let handled = 0;
+  const tools = [{ definition, handle: () => { handled++; return null; } }];
+  const session = client.prepare(message, tools);
+  const readOnly = client.prepare(message, tools, { execute: false });
+  assert.equal(session.message.metadata?.caller, "example");
+  assert.equal(session.message.metadata?.[EXTENSION_URI].tools[0].blocking, false);
+  assert.equal(session.handleEvent(invocation), undefined);
+  session.handleEvent(initial);
+  readOnly.handleEvent(initial);
+  session.handleEvent(invocation);
+  readOnly.handleEvent(invocation);
+  session.handleEvent(invocation);
+  const progress = StreamResponse.fromJSON({
+    statusUpdate: {
+      taskId: "t1", contextId: "c1",
+      status: { state: "TASK_STATE_WORKING", message: { messageId: "m3", role: "ROLE_AGENT", parts: [{ text: "Ordinary progress." }] } }
+    }
+  });
+  assert.equal(session.handleEvent(progress), undefined);
+  await ack;
+  assert.equal(handled, 1);
+  assert.deepEqual(attempts.map(request => request.params), Array.from({ length: 2 }, () => ({
+    taskId: "t1", callId: "call-1", tenant: "t", status: "completed", result: null
+  })));
+  assert.notEqual(attempts[0]?.id, attempts[1]?.id);
+  session.stop();
+  readOnly.stop();
+});
+
+test("completion-only omits result, failed execution is sanitized and fire-and-forget reports locally", { timeout: 2000 }, async () => {
+  for (const mode of ["completed", "failed", "local-only"]) {
+    let finished: () => void = () => {};
+    const done = new Promise<void>(resolve => { finished = resolve; });
+    const callbacks: unknown[] = [];
+    const errors: string[] = [];
+    const client = createClientToolsClient({
+      endpoint: "https://agent.example/a2a",
+      fetch: async (_input, init) => {
+        const request = JSON.parse(String(init?.body));
+        callbacks.push(request.params);
+        finished();
+        return Response.json({ jsonrpc: "2.0", id: request.id, result: {} });
+      },
+      onError: error => {
+        errors.push(error.message);
+        finished();
+      }
+    });
+    const session = client.prepare(message, [{
+      definition: { ...definition, returnsResult: false, blocking: mode !== "local-only" },
+      handle: () => {
+        if (mode !== "completed") throw new ToolExecutionError("DENIED", "Denied\n");
+        return 7;
+      }
+    }]);
+    session.handleEvent(initial);
+    session.handleEvent(invocation);
+    await done;
+    if (mode === "local-only") {
+      assert.deepEqual(callbacks, []);
+      assert.deepEqual(errors, ["Denied"]);
+    } else if (mode === "failed") {
+      assert.deepEqual(callbacks, [{
+        taskId: "t1", callId: "call-1", status: "failed", error: { code: "DENIED", message: "Denied" }
+      }]);
+    } else {
+      assert.deepEqual(callbacks, [{ taskId: "t1", callId: "call-1", status: "completed" }]);
+    }
+    session.stop();
+  }
+});

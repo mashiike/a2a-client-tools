@@ -98,8 +98,8 @@ func writeRPC(w http.ResponseWriter, id json.RawMessage, problem *rpcError) {
 	_ = json.NewEncoder(w).Encode(response)
 }
 
-func requestsExtension(header http.Header) bool {
-	for _, value := range header.Values(a2a.SvcParamExtensions) {
+func hasExtension(values []string) bool {
+	for _, value := range values {
 		if slices.ContainsFunc(strings.Split(value, ","), func(uri string) bool { return strings.TrimSpace(uri) == URI }) {
 			return true
 		}
@@ -114,8 +114,12 @@ func (s *Server) submitHTTP(w http.ResponseWriter, r *http.Request, request rpcR
 		writeRPC(w, nil, &rpcError{-32600, "Invalid JSON-RPC request."})
 		return
 	}
-	if r.Header.Get(a2a.SvcParamVersion) != string(a2a.Version) || !requestsExtension(r.Header) {
-		writeRPC(w, request.ID, errInvalidSubmission)
+	if versions := r.Header.Values(a2a.SvcParamVersion); len(versions) != 1 || versions[0] != string(a2a.Version) {
+		writeRPC(w, request.ID, &rpcError{-32009, "A2A protocol version is unsupported."})
+		return
+	}
+	if !hasExtension(r.Header.Values(a2a.SvcParamExtensions)) {
+		writeRPC(w, request.ID, &rpcError{-32008, "Client Tools activation is required."})
 		return
 	}
 	var params submission
@@ -123,8 +127,16 @@ func (s *Server) submitHTTP(w http.ResponseWriter, r *http.Request, request rpcR
 		writeRPC(w, request.ID, errInvalidSubmission)
 		return
 	}
-	if s.authorize == nil || s.authorize(r, params.Tenant, params.TaskID) != nil {
-		writeRPC(w, request.ID, &rpcError{-32003, "Client tool result is unauthorized."})
+	var authErr = a2a.ErrUnauthorized
+	if s.authorize != nil {
+		authErr = s.authorize(r, params.Tenant, params.TaskID)
+	}
+	if authErr != nil {
+		problem := &rpcError{-31403, "Client tool result is unauthorized."}
+		if errors.Is(authErr, a2a.ErrUnauthenticated) {
+			problem = &rpcError{-31401, "Client tool result requires authentication."}
+		}
+		writeRPC(w, request.ID, problem)
 		return
 	}
 	t := s.task(taskKey{params.Tenant, params.TaskID})

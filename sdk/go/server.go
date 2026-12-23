@@ -194,8 +194,8 @@ func (e *wrappedExecutor) Execute(ctx context.Context, exec *a2asrv.ExecutorCont
 		key := taskKey{exec.Tenant, exec.TaskID}
 		scope := e.server.task(key)
 		if scope == nil && exec.StoredTask == nil && exec.Message != nil && exec.Message.TaskID == "" {
-			definitions, _ := ctx.Value(admittedKey{}).(catalog)
-			if extensions, ok := a2asrv.ExtensionsFrom(ctx); ok && extensions.Requested(Extension()) && definitions.tools == nil {
+			definitions, admitted := ctx.Value(admittedKey{}).(catalog)
+			if !admitted && requestedInExecution(exec) {
 				// Some hosts detach the execution from the admission context.
 				var err error
 				definitions, err = initialCatalog(exec.Message)
@@ -253,6 +253,14 @@ func (e *wrappedExecutor) Execute(ctx context.Context, exec *a2asrv.ExecutorCont
 			return continued
 		})
 	}
+}
+
+func requestedInExecution(exec *a2asrv.ExecutorContext) bool {
+	if exec.ServiceParams == nil {
+		return false
+	}
+	values, _ := exec.ServiceParams.Get(a2a.SvcParamExtensions)
+	return hasExtension(values)
 }
 
 func (e *wrappedExecutor) Cancel(ctx context.Context, exec *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {

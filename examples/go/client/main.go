@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/mashiike/experimental-ext-client-tools/sdk/go"
+)
+
+func main() {
+	if len(os.Args) != 2 {
+		log.Fatal("usage: client ENDPOINT")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	truth, falsity := true, false
+	schema := json.RawMessage(`{"type":"object","properties":{"value":{"type":"number"}},"required":["value"],"additionalProperties":false}`)
+	var mu sync.Mutex
+	counts := make(map[string]int)
+	var tools []clienttools.Tool
+	for _, mode := range []struct {
+		name              string
+		returns, blocking *bool
+	}{
+		{"toast", &falsity, &falsity}, {"timer", &truth, &falsity}, {"animation", &falsity, &truth}, {"size", nil, nil},
+	} {
+		tools = append(tools, clienttools.Tool{
+			Definition: clienttools.Definition{Name: mode.name, Description: "Run " + mode.name + ".", InputSchema: schema, ReturnsResult: mode.returns, Blocking: mode.blocking},
+			Handle: func(ctx context.Context, call clienttools.Call) (json.RawMessage, error) {
+				mu.Lock()
+				counts[call.Name]++
+				mu.Unlock()
+				if call.Name == "timer" {
+					select {
+					case <-time.After(200 * time.Millisecond):
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				if call.Name == "toast" || call.Name == "animation" {
+					return nil, nil
+				}
+				var args struct {
+					Value json.RawMessage `json:"value"`
+				}
+				err := json.Unmarshal(call.Arguments, &args)
+				return args.Value, err
+			},
+		})
+	}
+	client, err := clienttools.NewClient(ctx, a2a.NewAgentInterface(os.Args[1], a2a.TransportProtocolJSONRPC), tools, clienttools.ClientOptions{
+		OnError: func(call clienttools.Call, err error) { log.Printf("%s: %v", call.Name, err) },
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+	message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("Run the four client tools."))
+	var state a2a.TaskState
+	for event, err := range client.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: message}) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		switch event := event.(type) {
+		case *a2a.Task:
+			state = event.Status.State
+		case *a2a.TaskStatusUpdateEvent:
+			state = event.Status.State
+		}
+	}
+	if state != a2a.TaskStateCompleted {
+		log.Fatalf("task did not complete: %s", state)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, tool := range tools {
+		if counts[tool.Definition.Name] != 1 {
+			log.Fatalf("expected one execution of %s, got %d", tool.Definition.Name, counts[tool.Definition.Name])
+		}
+	}
+	fmt.Println("PASS")
+}

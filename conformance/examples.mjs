@@ -1,0 +1,233 @@
+// Run the CLI examples as independent processes. Observe the actual wire data.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createConnection } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+process.chdir(fileURLToPath(new URL("../", import.meta.url)));
+const uri = "https://mashiike.github.io/experimental-ext-client-tools/v1";
+const host = "127.0.0.1";
+const listen = async server => {
+  server.listen(0, host);
+  await once(server, "listening");
+  return server.address().port;
+};
+
+function launch(command, arg) {
+  const child = spawn(command[0], [...command.slice(1), String(arg)], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, NO_PROXY: host, no_proxy: host }
+  });
+  let output = "";
+  for (const pipe of [child.stdout, child.stderr]) pipe.on("data", b => output += b);
+  return { child, closed: once(child, "close"), log: () => output };
+}
+
+async function ready(port, server) {
+  for (let i = 0; i < 150 && server.child.exitCode === null; i++) {
+    const socket = createConnection(port, host);
+    try { await once(socket, "connect"); return; }
+    catch { await sleep(40); }
+    finally { socket.destroy(); }
+  }
+  throw Error("Server did not start");
+}
+
+function observe(endpoint) {
+  let sawToast, checkedReplay;
+  const toast = new Promise(resolve => { sawToast = resolve; });
+  const replay = new Promise(resolve => { checkedReplay = resolve; });
+  let task, catalog, complete = false, failure;
+  const calls = new Map(), replies = [], trace = [];
+  function event(data) {
+    const {result, error} = JSON.parse(data);
+    assert.ifError(error);
+    if (result.task) task = result.task;
+    const update = result.statusUpdate;
+    const status = update?.status ?? result.task?.status;
+    if (!status) return;
+    assert.notEqual(status.state, "TASK_STATE_INPUT_REQUIRED");
+    if (status.state === "TASK_STATE_COMPLETED") complete = true;
+    const msg = status.message;
+    const call = msg?.parts?.[0]?.data;
+    if (call?.type !== "client_tool_call") return;
+    assert.ok(task?.id);
+    assert.equal(update.taskId, task.id);
+    assert.equal(update.contextId, task.contextId);
+    assert.equal(status.state, "TASK_STATE_WORKING");
+    assert.equal(msg.role, "ROLE_AGENT");
+    assert.ok(msg.extensions.includes(uri));
+    assert.deepEqual(call.arguments, {value: 7});
+    assert.ok(call.callId && !calls.has(call.callId));
+    calls.set(call.callId, call.name);
+    trace.push("→" + call.name);
+    if (call.name === "toast") sawToast();
+  }
+  async function forward(req, res) {
+    assert.equal(req.url, "/a2a");
+    assert.equal(req.headers["a2a-version"], "1.0");
+    assert.ok(req.headers["a2a-extensions"]?.includes(uri));
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const {id, params, method} = JSON.parse(body);
+    const streaming = method === "SendStreamingMessage";
+    if (streaming) {
+      assert.ok(params.message.extensions.includes(uri));
+      catalog = params.message.metadata[uri].tools;
+    } else {
+      assert.equal(method, "ClientTools.SubmitResult");
+      assert.equal(params.taskId, task.id);
+      const name = calls.get(params.callId);
+      assert.ok(["animation","size","timer"].includes(name));
+      assert.equal(params.status, "completed");
+      if (name === "animation") assert.ok(!("result" in params));
+      else assert.equal(params.result, 7);
+      trace.push("←" + name);
+      replies.push(name);
+      // Prove the server can dispatch another tool before the timer settles.
+      if (name === "timer") await Promise.all([toast, replay]);
+    }
+    const headers = new Headers();
+    for (const key of ["content-type","accept","a2a-version","a2a-extensions"])
+      if (req.headers[key]) headers.set(key, req.headers[key]);
+    // Inject errors directly upstream so clients still exercise their normal APIs.
+    async function probe(id, params) {
+      const response = await fetch(endpoint, {
+        method: "POST", headers, signal: AbortSignal.timeout(5000),
+        body: JSON.stringify({ jsonrpc: "2.0", id, method, params })
+      });
+      const reply = await response.json();
+      assert.equal(reply.id, id);
+      return reply;
+    }
+    if (!streaming && calls.get(params.callId) === "size") {
+      const toastId = [...calls].find(([, name]) => name === "toast")?.[0];
+      assert.ok(toastId);
+      const forbidden = await probe("forbidden", { taskId: params.taskId, callId: toastId, status: "completed" });
+      assert.equal(forbidden.error?.code, -32602);
+      const { result, ...missing } = params;
+      assert.equal((await probe("missing", missing)).error?.code, -32602);
+    }
+    const upstream = await fetch(endpoint, { method: "POST", headers, body, signal: AbortSignal.timeout(12000) });
+    assert.equal(upstream.status, 200);
+    const type = upstream.headers.get("content-type");
+    res.setHeader("content-type", type);
+    const active = upstream.headers.get("a2a-extensions");
+    if (active) res.setHeader("a2a-extensions", active);
+    if (!streaming) {
+      const ack = await upstream.text();
+      const parsed = JSON.parse(ack);
+      assert.equal(parsed.id, id);
+      assert.deepEqual(parsed.result, {});
+      if (calls.get(params.callId) === "animation") {
+        assert.deepEqual((await probe("duplicate", params)).result, {});
+        const conflict = await probe("conflict", {
+          taskId: params.taskId, callId: params.callId, status: "failed",
+          error: {code: "DENIED", message: "Denied"}
+        });
+        assert.ok(conflict.error);
+        checkedReplay();
+      }
+      res.end(ack);
+      return;
+    }
+    assert.match(type, /^text\/event-stream/);
+    res.flushHeaders();
+    let pending = "";
+    for await (const chunk of upstream.body.pipeThrough(new TextDecoderStream())) {
+      pending += chunk;
+      const frames = pending.split(/\r?\n\r?\n/);
+      pending = frames.pop();
+      for (const frame of frames) {
+        const data = frame.split(/\r?\n/).filter(l => l.startsWith("data:")).map(l => l.slice(5)).join("\n");
+        if (data) event(data);
+      }
+      res.write(chunk);
+    }
+    res.end();
+  }
+  const proxy = createServer((req,res) => forward(req,res).catch(err => {
+    failure ??= err;
+    res.destroy();
+  }));
+  return { proxy, trace, check() {
+    if (failure) throw failure;
+    const flags = Object.fromEntries(catalog.map(d => [d.name, [d.returnsResult ?? true, d.blocking ?? true]]));
+    assert.deepEqual(flags, {toast:[false,false],timer:[true,false],animation:[false,true],size:[true,true]});
+    assert.deepEqual([...calls.values()], ["timer","toast","animation","size"]);
+    assert.deepEqual(replies.sort(), ["animation","size","timer"]);
+    assert.ok(complete);
+  }};
+}
+
+async function invalidCatalogs(endpoint) {
+  const probe = { name: "probe", description: "Test", inputSchema: { type: "object" } };
+  for (const tools of [[probe, probe], [{ ...probe, inputSchema: { type: "invalid" } }]]) {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "A2A-Version": "1.0",
+        "A2A-Extensions": uri,
+        Accept: "text/event-stream, application/json"
+      },
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: "invalid", method: "SendStreamingMessage",
+        params: { message: {
+          messageId: crypto.randomUUID(), role: "ROLE_USER", parts: [{text:"test"}],
+          extensions: [uri], metadata: { [uri]: { tools } }
+        } }
+      })
+    });
+    const reply = await response.json();
+    assert.equal(reply.id, "invalid");
+    assert.equal(reply.error?.code, -32602);
+  }
+}
+
+async function pair(clientName, serverName, commands) {
+  const reservation = createServer();
+  const port = await listen(reservation);
+  await new Promise(resolve => reservation.close(resolve));
+  const server = launch(commands[serverName].server, port);
+  const monitor = observe(`http://${host}:${port}/a2a`);
+  let client, watchdog;
+  try {
+    await ready(port, server);
+    await invalidCatalogs(`http://${host}:${port}/a2a`);
+    const external = await listen(monitor.proxy);
+    client = launch(commands[clientName].client, `http://${host}:${external}/a2a`);
+    watchdog = setTimeout(() => client.child.kill("SIGKILL"), 15000);
+    const [code] = await client.closed;
+    monitor.check();
+    assert.equal(code, 0);
+    assert.match(client.log(), /PASS/);
+    console.log(`PASS ${clientName} → ${serverName}: ${monitor.trace.join(" ")}`);
+  } catch (err) {
+    console.error({ clientName, serverName, trace: monitor.trace, server: server.log(), client: client?.log() });
+    throw err;
+  } finally {
+    clearTimeout(watchdog);
+    monitor.proxy.close();
+    monitor.proxy.closeAllConnections();
+    server.child.kill();
+    await server.closed;
+  }
+}
+
+const commands = {
+  Go: { server: ["./.build/server"], client: ["./.build/client"] },
+  TypeScript: {
+    server: [process.execPath, "examples/typescript/server.mjs"],
+    client: [process.execPath, "examples/typescript/client.mjs"]
+  }
+};
+for (const server of Object.keys(commands)) {
+  for (const client of Object.keys(commands)) {
+    await pair(client, server, commands);
+  }
+}

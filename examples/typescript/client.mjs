@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { SendMessageRequest, TaskState } from "@a2a-js/sdk";
+import { ClientFactory, JsonRpcTransportFactory } from "@a2a-js/sdk/client";
+import { createClientToolsClient } from "@experimental-ext-client-tools/sdk/client";
+import { makeCard } from "./card.mjs";
+
+const endpoint = process.argv[2] ?? "http://127.0.0.1:8080/a2a";
+const inputSchema = {
+  type: "object",
+  properties: { value: { type: "number" } },
+  required: ["value"],
+  additionalProperties: false
+};
+const calls = [];
+
+function localTool(name, description, flags, run) {
+  return {
+    definition: { name, description, inputSchema, ...flags },
+    handle: async ({ arguments: args }, signal) => {
+      assert.deepEqual(args, { value: 7 });
+      calls.push(name);
+      return run(args.value, signal);
+    }
+  };
+}
+
+const errors = [];
+const tools = createClientToolsClient({ endpoint, onError: error => errors.push(error) });
+const client = await new ClientFactory({ transports: [new JsonRpcTransportFactory()] })
+  .createFromAgentCard(makeCard(endpoint));
+const request = SendMessageRequest.fromJSON({
+  message: {
+    messageId: randomUUID(),
+    role: "ROLE_USER",
+    parts: [{ text: "Run the four client tools." }]
+  }
+});
+const localTools = [
+  localTool("toast", "Display a notification.", { returnsResult: false, blocking: false }, () => {}),
+  localTool("timer", "Return the value after a delay.", { returnsResult: true, blocking: false },
+    (value, signal) => delay(200, value, { signal })),
+  localTool("animation", "Play an animation.", { returnsResult: false, blocking: true }, () => {}),
+  localTool("size", "Return the size.", {}, value => value)
+];
+
+let lastState;
+for await (const { payload } of tools.sendMessageStream(client, request, localTools, { signal: AbortSignal.timeout(10000) })) {
+  if (payload?.$case === "task" || payload?.$case === "statusUpdate") {
+    lastState = payload.value.status?.state;
+  }
+}
+assert.equal(lastState, TaskState.TASK_STATE_COMPLETED);
+assert.deepEqual(calls.sort(), ["animation", "size", "timer", "toast"]);
+assert.deepEqual(errors, []);
+console.log("PASS");

@@ -1,0 +1,26 @@
+{
+  "name": "@experimental-ext-client-tools/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=20"},
+  "exports": {
+    ".": {"types": "./dist/src/shared.d.ts", "default": "./dist/src/shared.js"},
+    "./client": {"types": "./dist/src/client.d.ts", "default": "./dist/src/client.js"},
+    "./server": {"types": "./dist/src/server.d.ts", "default": "./dist/src/server.js"}
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "@a2a-js/sdk": "1.3.0",
+    "ajv": "8.17.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^20",
+    "express": "^5.0.0",
+    "typescript": "^5.8.0"
+  }
+}

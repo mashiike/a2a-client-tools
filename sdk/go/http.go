@@ -1,0 +1,191 @@
+package clienttools
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+)
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *rpcError) Error() string { return e.Message }
+
+type submission struct {
+	Tenant string          `json:"tenant,omitempty"`
+	TaskID a2a.TaskID      `json:"taskId"`
+	CallID string          `json:"callId"`
+	Status string          `json:"status"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  json.RawMessage `json:"error,omitempty"`
+}
+
+type failure struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+const maxRPCBody = 1 << 20
+
+// WrapHandler routes ClientTools.SubmitResult on the same JSON-RPC endpoint.
+// Install it inside the host's HTTP authentication middleware. The router
+// buffers the envelope. Apply the host's body limit with http.MaxBytesHandler.
+func (s *Server) WrapHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Body == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			_ = r.Body.Close()
+			writeRPC(w, nil, &rpcError{-32600, "Invalid request body."})
+			return
+		}
+		_ = r.Body.Close()
+		var request rpcRequest
+		if json.Unmarshal(body, &request) != nil || request.Method != SubmitMethod {
+			forward := r.Clone(r.Context())
+			forward.Body = io.NopCloser(bytes.NewReader(body))
+			next.ServeHTTP(w, forward)
+			return
+		}
+		s.submitHTTP(w, r, request)
+	})
+}
+
+func validID(id json.RawMessage) bool {
+	switch {
+	case len(id) == 0:
+		return false
+	case id[0] == '"':
+		return true
+	default:
+		var number json.Number
+		return !bytes.Equal(id, []byte("null")) && json.Unmarshal(id, &number) == nil
+	}
+}
+
+func writeRPC(w http.ResponseWriter, id json.RawMessage, problem *rpcError) {
+	w.Header().Set("Content-Type", "application/json")
+	response := rpcResponse{JSONRPC: "2.0", ID: id, Error: problem}
+	if problem == nil {
+		response.Result = json.RawMessage(`{}`)
+	}
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func requestsExtension(header http.Header) bool {
+	for _, value := range header.Values(a2a.SvcParamExtensions) {
+		if slices.ContainsFunc(strings.Split(value, ","), func(uri string) bool { return strings.TrimSpace(uri) == URI }) {
+			return true
+		}
+	}
+	return false
+}
+
+var errInvalidSubmission = &rpcError{-32602, "Invalid client tool result."}
+
+func (s *Server) submitHTTP(w http.ResponseWriter, r *http.Request, request rpcRequest) {
+	if request.JSONRPC != "2.0" || !validID(request.ID) {
+		writeRPC(w, nil, &rpcError{-32600, "Invalid JSON-RPC request."})
+		return
+	}
+	if r.Header.Get(a2a.SvcParamVersion) != string(a2a.Version) || !requestsExtension(r.Header) {
+		writeRPC(w, request.ID, errInvalidSubmission)
+		return
+	}
+	var params submission
+	if err := json.Unmarshal(request.Params, &params); err != nil || params.TaskID == "" || params.CallID == "" {
+		writeRPC(w, request.ID, errInvalidSubmission)
+		return
+	}
+	if s.authorize == nil || s.authorize(r, params.Tenant, params.TaskID) != nil {
+		writeRPC(w, request.ID, &rpcError{-32003, "Client tool result is unauthorized."})
+		return
+	}
+	t := s.task(taskKey{params.Tenant, params.TaskID})
+	if t == nil {
+		writeRPC(w, request.ID, errInvalidSubmission)
+		return
+	}
+	w.Header().Set(a2a.SvcParamExtensions, URI)
+	writeRPC(w, request.ID, t.submit(params))
+}
+
+func (t *taskScope) submit(params submission) *rpcError {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	call := t.calls[params.CallID]
+	if call == nil || t.closed {
+		return errInvalidSubmission
+	}
+	if call.result.Status == "pending" && !time.Now().Before(call.deadline) {
+		t.expire(call)
+	}
+	result, err := params.outcome(call.definition)
+	if err != nil {
+		return errInvalidSubmission
+	}
+	if call.applied != nil {
+		if call.applied.Status == params.Status && equalJSON(call.applied.Result, params.Result) && equalJSON(call.applied.Error, params.Error) {
+			return nil
+		}
+		return errInvalidSubmission
+	}
+	if call.result.Status != "pending" {
+		return errInvalidSubmission
+	}
+	call.applied = &params
+	t.settle(call, result)
+	return nil
+}
+
+func (p submission) outcome(def Definition) (Result, error) {
+	switch p.Status {
+	case "completed":
+		if len(p.Error) == 0 && def.returnsResult() == (len(p.Result) != 0) {
+			return Result{Status: "completed", Value: p.Result}, nil
+		}
+	case "failed":
+		var failure failure
+		if len(p.Result) == 0 && json.Unmarshal(p.Error, &failure) == nil && failure.Code != "" && failure.Message != "" {
+			return failed("Client tool execution failed."), nil
+		}
+	}
+	return Result{}, errors.New("invalid result fields")
+}
+
+func equalJSON(a, b json.RawMessage) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return len(a) == len(b)
+	}
+	var aa, bb bytes.Buffer
+	if json.Compact(&aa, a) != nil || json.Compact(&bb, b) != nil {
+		return false
+	}
+	return bytes.Equal(aa.Bytes(), bb.Bytes())
+}

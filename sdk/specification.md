@@ -126,7 +126,10 @@ Each call to `await_tool_calls` returns its own snapshot. The original dispatch 
 - A failed acknowledgement triggers resubmission without a second handler invocation.
 - Task cancellation releases blocked calls. A lookup in a different task cannot retrieve the canceled task’s outcome, even if both tasks use the same call ID.
 
-## 7. Language and runtime bindings — TBD
+## 7. Reference designs
 
-- Go server SDK — TBD. Public types, method signatures, error representation, context handling and A2A SDK integration.
-- Browser client SDK — TBD. Handler registration API, asynchronous return types, cancellation primitives and transport integration.
+- [Go client and server](go/design.md)
+- [TypeScript client and server](typescript/design.md)
+- [Shared interoperability test plan](../conformance/README.md)
+
+The language bindings are proposals. The shared behavior above remains the contract for both SDKs.

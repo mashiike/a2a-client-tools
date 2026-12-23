@@ -1,0 +1,67 @@
+# Client Tools v1 interoperability test plan
+
+**Design only.** The [extension](../docs/v1/index.md) defines the wire contract. The [SDK contract](../sdk/specification.md) defines the local assertions. A third-party implementation can meet the wire contract without exposing either reference API.
+
+## Matrix and evidence
+
+Run every W case over actual HTTP JSON-RPC and SSE for each pair. Use separate processes with no shared registry. No LLM, browser UI or external service is needed.
+
+| Pair (client → server) | W01 | W02 | W03 | W04 |
+| --- | --- | --- | --- | --- |
+| Go → Go | GG01 | GG02 | GG03 | GG04 |
+| Go → TypeScript | GT01 | GT02 | GT03 | GT04 |
+| TypeScript → Go | TG01 | TG02 | TG03 | TG04 |
+| TypeScript → TypeScript | TT01 | TT02 | TT03 | TT04 |
+
+These 16 cases are the baseline. W05–W12 also run in all four directions. Run S cases once per SDK. Report wire and local failures separately. Record pair, case, dependency versions, ordered redacted HTTP/SSE messages, handler counts, local outcomes and the failed assertion. A skipped case is unverified. Passing requires every applicable assertion. A runner watchdog expiry fails the case, never counts as a tool timeout.
+
+## Shared scenario
+
+Each case starts a fresh task unless specified. Use the extension URI and headers from the protocol example. Register a tool named `probe` with description "Return the supplied value when released." Its input schema is:
+
+```json
+{"type":"object","properties":{"value":{}},"required":["value"],"additionalProperties":false}
+```
+
+Use arguments `{"value":{"n":7}}` unless overridden. A test driver holds the handler at a barrier after recording its call ID. On release the handler succeeds with the value when requested, otherwise without a value. A failure release produces code DENIED and message "Denied". Barrier controls and observations belong to the runner, never to the extension. Check causal order using recorded events, avoiding assumptions about network latency.
+
+For every success case verify the initial Task precedes the WORKING invocation, the URI and identifiers match, and the data part preserves the tool name and arguments. Verify the callback, when due, uses a separate POST to the same endpoint with method `ClientTools.SubmitResult`, the task and call IDs, and its own request ID echoed by the acknowledgement. Successful acceptance returns an empty object. No tool invocation requires INPUT_REQUIRED. Keep the task open through the assertions, then finish it and drain the stream.
+
+## Four execution modes
+
+The last column is a server SDK observation. Never expect these receipts on the wire.
+
+| ID | returnsResult | blocking | Successful callback | Caller observation |
+| --- | --- | --- | --- | --- |
+| W01 | false | false | No POST, including after release | dispatched before release |
+| W02 | true | false | completed with result | pending before release, then await returns the value |
+| W03 | false | true | completed without result | waits, then completed without result |
+| W04 | true | true | completed with result | waits, then completed with the value |
+
+For W01/W02 release after observing the receipt. For W03/W04 verify the call is waiting at the barrier, then release it independently. Repeat W04 with both flags omitted. Explicit false must survive serialization.
+
+## Further wire cases
+
+| ID | Stimulus | Expected observation |
+| --- | --- | --- |
+| W05 | Repeat W04 with JSON null. Submit a missing result first through the test driver. | Missing result gets -32602 and leaves the call open. Explicit null succeeds. |
+| W06 | Fail each mode at the barrier. | W01 sends nothing. Others send failed with code and message, no result. RPC succeeds. SDK reports failed directly or on await. |
+| W07 | Start two W02 calls with values A and B. Release B first. | Distinct call IDs. B resolves while A is pending. Each retains its own value. |
+| W08 | Resubmit an accepted outcome, then send a different result for the same call. | No second settlement. Conflict returns an RPC error. Reference servers acknowledge identical retries while retained. |
+| W09 | Hold W04 past a configured server deadline, observe expiry, then send the late callback before task completion. | SDK returns timeout. Late submission is rejected and cannot change the outcome. |
+| W10 | Initially register A and B. On an accepted follow-up for that task replace B and add C. Omit B's previously false flags. Follow with omitted tools and an empty array. | A remains, B uses both true defaults, C exists. A new task in the same context inherits none. |
+| W11 | Submit duplicate names in one catalog or an invalid schema. Separately submit a callback for W01. | Invalid params (-32602). No partial catalog change and no callback settlement. |
+| W12 | Use a selected interface with tenant t. Include ordinary progress before the call. | Both requests carry params.tenant t. Progress triggers no handler. Only the invocation runs. |
+
+For W10 use a supported follow-up boundary, for example a task paused for separate user input after its execution ends. Do not require simultaneous executions on one task. A negative test may use a raw HTTP driver to bypass local validation.
+
+## SDK checks
+
+- **S01** Receive an immediate callback before dispatch returns. W02 still returns a pending receipt. Its first read sees the outcome.
+- **S02** With A pending and B completed, await [A,B] in any mode, then all with zero budget. Both snapshots retain input order. Release A and repeat all. Also check failure satisfies any, invalid handles fail as a group and repeated reads preserve outcomes.
+- **S03** Stop one of two waiters. The other still receives the result. Closing a task releases blocked calls and prevents cross-task lookup.
+- **S04** Replace a definition while a call is outstanding. The old call retains its flags and deadline. The next invocation uses the replacement. Test at registry level if concurrent messages are unsupported.
+- **S05** Drop a callback acknowledgement and replay a notification. The default client runs the handler once and retries the same outcome. A read-only subscriber performs no work.
+- **S06** Force dispatch failure. Return failed without a usable handle. Verify that progress and callbacks can still flow during a blocking call.
+
+Reference design notes: [Go](../sdk/go/design.md) and [TypeScript](../sdk/typescript/design.md).

@@ -5,19 +5,25 @@
 
 Expose shared types, client helpers and server integration separately. Keep Express and Node-specific imports out of the client entry point. Both roles run in Node for interoperability tests. Applications can supply a browser fetch implementation. API names are proposals, not compiled declarations.
 
-## Public surface
+## Start with an existing TypeScript executor
 
-| Entry point | Responsibility |
-| --- | --- |
-| createServer(options) | Own task registries, deadline policy and authorization hook. |
-| server.middleware() | Route the callback before the standard Express JSON-RPC handler. |
-| server.bind(requestContext, eventBus) | Return task-scoped tools using the fixed catalog. |
-| tools.definitions() | Return a read-only copy of the current catalog. |
-| tools.invoke(name, args, options?) | Resolve a Promise of InvocationResult according to the execution flags. |
-| tools.awaitToolCalls(request, options?) | Resolve an ordered snapshot or failed request. Provide the local tool definition separately. |
-| server.closeTask(scope, taskId) | Settle pending waits and discard the terminal task registry. |
-| createClient(options), client.prepare, client.handleEvent | Register handlers, prepare an outgoing message and consume invocation events. |
-| client.submitResult(submission) | Submit a host-managed outcome using the configured fetch adapter. |
+Inside [AgentExecutor.execute](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/agent_execution/agent_executor.ts), use the supplied RequestContext and ExecutionEventBus directly. These proposed TypeScript calls illustrate one timer. They are not compiled examples.
+
+```ts
+// The task has already been announced on this stream.
+const receipt = await tools.invoke(requestContext, eventBus, "start_timer", { seconds: 3 })
+if (receipt.status === "pending") {
+  const snapshot = await tools.awaitToolCalls(requestContext, {
+    call_ids: [receipt.call_id],
+    timeout_ms: 0
+  })
+  // A pending snapshot can be read again later.
+}
+```
+
+Create tools once with createClientTools({ authorize, deadlinePolicy }). Mount tools.middleware() before the standard JSON-RPC handler. Use tools.definitions(requestContext) for a read-only view. Pass the bus only to invoke. Use tools.closeTask(authorizedScope, taskId) on terminal state. Neither a bus replacement nor the end of one execute call ends an interrupted task.
+
+For clients, createClientToolsClient({ fetch }) provides prepare, handleEvent and submitResult for direct submissions. The client entry point has no Express dependency.
 
 ## Promise semantics
 
@@ -37,8 +43,8 @@ Use optional boolean properties with explicit validation and defaults only for m
 
 ## Server integration
 
-1. Advertise the URI. Check requested extensions and call [addActivatedExtension](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/context.ts) before response headers are committed. Validate and store the initial catalog once per authorized task. Reuse it across executions and skip parsing subsequent tools.
-2. Within [AgentExecutor.execute](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/agent_execution/agent_executor.ts), bind the SDK to the supplied ExecutionEventBus. Publish the initial Task first. Register each call with its effective definition before publishing AgentEvent.statusUpdate. Keep the executor active for results the caller needs. Publication failure without settlement clears provisional state.
+1. Advertise the URI. Check requested extensions and call [addActivatedExtension](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/context.ts) before response headers are committed. At admission validate initial metadata before opening SSE. In the [standard request context](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/agent_execution/request_context.ts) use the optional task object to identify existing tasks. The resolved userMessage.taskId can be populated even on creation. Store definitions once per authorized task. Ignore tools on follow-ups.
+2. After publishing the initial task, reserve the call before invoking eventBus.publish(AgentEvent.statusUpdate(...)). The [bus](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/events/execution_event_bus.ts) returns void. Normal return indicates local handoff only. A synchronous exception before handoff clears unsettled provisional state. Keep listening for submissions independently of the execute Promise.
 3. Use shared authentication and bounded JSON parsing before the method middleware. Pass ordinary methods to the [official handler](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/transports/jsonrpc/jsonrpc_transport_handler.ts). Route only `ClientTools.SubmitResult` locally. Apply the same activation, tenant routing and task authorization policies before accessing outcomes. Validate the payload, settle once and acknowledge with the matching request ID. A failed tool still yields RPC success.
 4. Settle each call once before yielding control to asynchronous work. Clear timers and notify observers. Retain outcomes for repeated reads. Use a single budget for group waits, check current readiness first, and remove listeners after any, all, expiry or local abort. An AbortSignal stops its caller's wait. Only the tool deadline or task lifetime ends the pending operation in the absence of a callback.
 

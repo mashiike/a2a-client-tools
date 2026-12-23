@@ -2,6 +2,10 @@
 
 **Design only.** The [extension](../docs/v1/index.md) defines the wire contract. The [SDK contract](../sdk/specification.md) defines the local assertions. A third-party implementation can meet the wire contract without exposing either reference API.
 
+## Scope of each assertion
+
+Measure wire assertions from HTTP and SSE. Measure SDK assertions from the public behavior available to a local caller. A runner may use any language-specific API. Record each verdict separately. W01–W04 pair wire assertions with local timing checks. W06–W09 and W12 also include local observations. Only the wire assertions determine protocol interoperability. Iterator termination, Promise adoption and middleware placement belong in the individual binding tests.
+
 ## Matrix and evidence
 
 Run every W case over actual HTTP JSON-RPC and SSE for each pair. Use separate processes with no shared registry. No LLM, browser UI or external service is needed.
@@ -60,7 +64,7 @@ For W10 use a follow-up the host supports and compare against the same message w
 - **S01** Receive an immediate callback before dispatch returns. W02 still returns a pending receipt. Its first read sees the outcome.
 - **S02** With A pending and B completed, await [A,B] in any mode, then all with zero budget. Both snapshots retain input order. Release A and repeat all. Also check failure satisfies any, invalid handles fail as a group and repeated reads preserve outcomes.
 - **S03** Stop one of two waiters. The other still receives the result. Closing a task releases blocked calls and prevents cross-task lookup.
-- **S04** Bind the same task again with different tool metadata. Verify the initial catalog, including an empty one, survives rebinding. A pending call retains its original behavior.
+- **S04** Process a subsequent message for the same task containing different definitions. The initial catalog, including an empty one, remains unchanged. An outstanding call retains its original behavior.
 - **S05** Drop a callback acknowledgement and replay a notification. The default client runs the handler once and retries the same outcome. A read-only subscriber performs no work.
 - **S06** Force dispatch failure. Return failed without a usable handle. Verify that progress and callbacks can still flow during a blocking call.
 

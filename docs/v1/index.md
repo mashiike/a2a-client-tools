@@ -4,24 +4,22 @@
 
 A browser can start a timer while an agent continues working. When the timer expires, the browser reports the elapsed time. The agent can use that value later without asking the user for another message. A toast uses the same invocation format and needs no return trip.
 
-A client offers tools for a task. The server requests an invocation in a WORKING update. When a reply is due, a client submits it in a separate RPC. Like a request for input, the invocation asks the client to respond. The task can continue while the response is outstanding.
+This specification is for a client implementing Client Tools over A2A. You need three exchanges: offer local tools when creating a task, recognize calls in WORKING updates, and submit outcomes when required. All examples use the same timer unless marked as alternatives.
 
 This is an independent proposal maintained outside the A2A project. The key words MUST, MUST NOT, SHOULD and MAY have the meanings defined by [BCP 14](https://www.rfc-editor.org/rfc/rfc8174). The [A2A specification](https://a2a-protocol.org/latest/specification/) governs the enclosing messages and transport. All extension fields and the callback method below are proposed here.
 
 ## 1. Execution contract
 
-Both flags are optional JSON booleans. Each independently defaults to true when omitted. The client sets them once per tool definition. The server MUST honor them on every call.
+Each definition declares two optional booleans. Both default independently to true. Use the definition for the requested tool to decide what to send.
 
-| returnsResult | blocking | Successful callback | When the caller can continue | Example |
+| returnsResult | blocking | On success | On failure | Example |
 | --- | --- | --- | --- | --- |
-| false | false | None | After dispatch | Show a toast |
-| true | false | Required, with a value | After dispatch, with a call ID | Start a timer |
-| false | true | Required, without a value | After completion | Finish an animation |
-| true | true | Required, with a value | After completion, with the value | Read the window size |
+| false | false | No submission | No submission | Toast |
+| true | false | completed with result | failed | Timer |
+| false | true | completed without result | failed | Animation |
+| true | true | completed with result | failed | Window size |
 
-**Dispatch** means the server handed the invocation to the outbound stream. It proves neither delivery nor execution. A failed dispatch MUST NOT be treated as a successful tool execution.
-
-**Blocking** applies to the calling operation. Failure, expiry or cancellation also releases it. Other work can continue.
+`returnsResult` determines whether a successful reply carries a value. `blocking` requests synchronous completion of this invocation. A nonblocking invocation permits the caller to continue after dispatch. Dispatch alone does not establish execution. Neither flag determines how other calls are scheduled.
 
 A callback is required if either flag is true. Failure replaces the successful callback in any of these three cases. With both flags false the client MUST NOT send a callback, even on failure.
 
@@ -198,20 +196,20 @@ The server records the outcome before acknowledging it. Acceptance does not impl
 
 Match the acknowledgement to request-2. Keep processing request-1 independently until the task ends. The empty object acknowledges submission, including when the tool failed. A top-level JSON-RPC error means the submission itself was rejected.
 
-For a blocking animation registered with returnsResult false, the complete request would instead be:
+Independent example: task t2 registered a blocking animation with returnsResult false. Its completion request omits result:
 
 ```json
-{"jsonrpc":"2.0","id":"request-3","method":"ClientTools.SubmitResult","params":{"taskId":"t1","callId":"call-2","status":"completed"}}
+{"jsonrpc":"2.0","id":"request-3","method":"ClientTools.SubmitResult","params":{"taskId":"t2","callId":"call-2","status":"completed"}}
 ```
 
-When both flags are false, send no POST at all. The client never submits pending or timeout. The server owns the deadline.
+When both flags are false, send no POST at all. The server owns the deadline.
 
 All submissions require taskId, callId and status. Only these two statuses are valid:
 
 - **completed** requires result when returnsResult is true. Any JSON value including null is permitted. For completion only, omit result. The error field MUST be absent.
 - **failed** requires an error object containing nonempty string code and message fields. The result field MUST be absent. A failed tool is a valid submission and receives the same acknowledgement.
 
-Example params for a failed timer:
+Alternative to the successful timer submission above:
 
 ```json
 {
@@ -247,4 +245,4 @@ Clients validate arguments against the local definition and enforce local permis
 - Two timers can finish in reverse order without exchanging results.
 - Two different replies to one call cannot produce two outcomes.
 - An unauthorized submission leaves the call open for an authorized reply.
-- Loss of a blocking invocation releases the caller at the deadline without requesting user input.
+- A reply after expiry cannot reopen the call.

@@ -3,23 +3,32 @@
 **Proposed API · Go 1.26 · a2a-go/v2 v2.9.0**  
 [Extension](../../docs/v1/index.md) · [SDK contract](../specification.md) · [Conformance](../../conformance/README.md)
 
-Use one module at `sdk/go` with package `clienttools`. Both peers can use it independently. API names describe planned behavior and have not been compiled.
+## Start with an existing Go executor
 
-## Public surface
+The host already has an [ExecutorContext and an iter.Seq2 event stream](https://pkg.go.dev/github.com/a2aproject/a2a-go/v2/a2asrv#AgentExecutor). Keep iteration under the caller's control. The following names are proposed for the reference implementation. They have not been compiled.
 
-| Entry point | Responsibility |
+| Integration point | Proposed Go surface |
 | --- | --- |
-| NewServer(options) | Own task registries, default deadline, upper bound and host authorization hook. |
-| Server.WrapHandler(next http.Handler) http.Handler | Route the callback at the A2A endpoint. |
-| Server.Bind(ctx, task, publisher) | Return task-scoped Tools using the authorized task’s fixed catalog. |
-| Tools.Definitions() | Return a defensive copy of the effective definitions. |
-| Tools.Invoke(ctx context.Context, name string, args json.RawMessage) | Return an invocation Result and an optional Go error as described below. |
-| Tools.AwaitToolCalls(ctx, request) | Return an ordered snapshot or a failed request. Expose the corresponding local tool definition separately. |
-| Server.CloseTask(scope, taskID) | Release waiters and remove the registry at terminal state. |
-| NewClient(options), Client.Prepare, Client.HandleEvent | Attach definitions, recognize calls and dispatch local handlers. |
-| Client.SubmitResult(ctx, submission) | Send a callback directly for hosts that manage execution themselves. |
+| HTTP setup | Create one clienttools.Server with host authorization and deadline options. WrapHandler(next http.Handler) routes callbacks. |
+| Executor entry | server.Definitions(ctx, execCtx) returns a copy of the task definitions and an error. |
+| Sequential invocation | server.Invoke(ctx, execCtx, yield, name, args) returns (Result, error). Pass the iterator's existing yield function directly. |
+| Caller already multiplexes events | server.Prepare(ctx, execCtx, name, args) returns a prepared call and error. The caller forwards call.Event() through its existing loop, then calls call.Dispatched(ctx) for the mode-specific result or call.FailDispatch(err) if forwarding failed before handoff. |
+| Local waits | server.AwaitToolCalls(ctx, taskID, request) returns an ordered snapshot or failure. Provide the local tool definition separately. |
+| Task termination | server.CloseTask(ctx, taskID) releases waiters and retires the authorized task state. |
 
-Here scope is the host's authorized task namespace, including the selected tenant when present. A publisher accepts one A2A event and reports whether dispatch succeeded. The host controls the lifetime of each binding. The SDK does not schedule other invocations.
+The convenience invocation uses the prepared-call path. A prepared call reserves correlation before exposing the event. Its deadline starts at handoff. Preserve an outcome that arrives before handoff confirmation. If a send fails without settlement, remove provisional state and return no usable promise.
+
+### Iterator rules
+
+Only the iterator owner calls yield, serially. Emit the initial Task before any invocation. On the sequential path yield the WORKING event, then wait only when required. Serve callbacks independently on the HTTP path. A false return from yield ends iteration immediately. Propagate a stop indication through the Go error channel so the executor returns without yielding again. The event was already handed to the consumer. Neither boolean value confirms remote delivery. An already submitted call can still settle under its task deadline.
+
+Concurrent callers can use the prepared path to feed an existing event loop. Perform any blocking wait outside the loop that must forward events. The SDK does not require a separate event pump or a scheduling policy.
+
+## Task and HTTP integration
+
+Advertise the extension and use [ExtensionsFrom, Requested and Activate](https://github.com/a2aproject/a2a-go/blob/v2.9.0/a2asrv/extensions.go). Validate initial metadata at request admission so invalid catalogs can return Invalid params before SSE begins. In the standard executor context, StoredTask distinguishes an existing task from an initial request. TaskID alone is already populated. Initialize once using the authorized task identity, including tenant where applicable. Reuse the catalog across executions and ignore subsequent tools before decoding. Never retain yield in task state. An execution ending for user input leaves the task open.
+
+The [official JSON-RPC handler](https://github.com/a2aproject/a2a-go/blob/v2.9.0/a2asrv/jsonrpc.go) rejects unknown methods. Place the method router behind shared authentication. Inspect a bounded request envelope, restore the body for the standard handler and leave the response writer intact for SSE. Intercept only `ClientTools.SubmitResult`. Check activation, tenant and task authorization explicitly on this path. Do not assume downstream interceptors ran. Echo the request ID and return an empty result or a protocol error.
 
 ## Values and outcomes
 
@@ -27,13 +36,6 @@ Here scope is the host's authorized task namespace, including the selected tenan
 - Handler input and result values use json.RawMessage. Zero-length output denotes absence. The bytes for JSON null denote a present value. Copy mutable byte slices at registry boundaries. Validate JSON and schema constraints before execution.
 - Result carries status and only the fields allowed by the shared SDK contract. A failed validation, dispatch or execution returns a failed Result. Expiry returns timeout. Reserve the Go error channel for interrupted local waits or unusable SDK state. Never report local context cancellation as a tool timeout.
 - AwaitToolCalls accepts the shared call_ids, mode and timeout_ms. Represent omitted timeout separately from zero. Return failed for an invalid group. The harness chooses whether to expose this operation.
-
-## A2A server adapter
-
-1. Advertise the extension on the Agent Card. Use [ExtensionsFrom, Requested and Activate](https://github.com/a2aproject/a2a-go/blob/v2.9.0/a2asrv/extensions.go) for the standard request path. Validate and store definitions only at task creation. Rebinding a publisher reuses the original catalog across executions. Ignore subsequent tools before decoding them.
-2. Adapt the [AgentExecutor iterator](https://pkg.go.dev/github.com/a2aproject/a2a-go/v2/a2asrv#AgentExecutor) with a single event pump. Only its owner calls yield. Forward the initial Task before any invocation. A producer hands the pump a status event and receives dispatch confirmation after yield accepts it. Never wait for a blocking tool on the only path capable of yielding its event. On early iterator exit, unblock pending publishers and report unsuccessful dispatch.
-3. Register the call and capture its definition before publishing a WORKING event via a2a.NewStatusUpdateEvent. Do not hold the registry lock during publication. If a callback wins before dispatch returns, preserve it. A nonblocking promise receipt remains pending on first return. A send failure without settlement removes provisional state.
-4. The [official JSON-RPC handler](https://github.com/a2aproject/a2a-go/blob/v2.9.0/a2asrv/jsonrpc.go) rejects unknown methods. Place the method router behind shared authentication. Inspect a bounded request envelope, restore the body for the standard handler and leave the response writer intact for SSE. Intercept only `ClientTools.SubmitResult`. Check activation, tenant and task authorization explicitly on this path. Do not assume downstream interceptors ran. Echo the request ID and return an empty result or a protocol error.
 
 ## Completion and waiting
 

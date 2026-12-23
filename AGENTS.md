@@ -8,7 +8,8 @@ Use `TASK_STATE_INPUT_REQUIRED` as a comparison. If the same question arises for
 
 - **A2A core** owns existing protocol behavior. Inherit those rules. Link to the relevant upstream section when useful. Preserve the original requirement level (for example, SHOULD versus MUST).
 - **Public extension specification** (`docs/`, intended for GitHub Pages) defines what independently written clients and servers need to agree on beyond A2A core. Cover wire fields, defaults, observable behavior, failure semantics and minimal examples. Readers should be able to implement the extension without reading the SDK design.
-- **SDK specification** (`sdk/specification.md`) defines language-independent behavior for any caller, including invocation results, promises, retries and local tool operations. Keep language bindings TBD until agreed. Refer to the public specification for the wire contract.
+- **Language-independent SDK contract** (`sdk/specification.md`) defines capabilities and observable behavior for callers, including tool results and local waits. Express requirements as outcomes. Avoid prescribing object lifetimes beyond observable task scope, storage algorithms, types or method names.
+- **Language-specific SDK designs** (`sdk/go/design.md` and `sdk/typescript/design.md`) start from the corresponding official SDK. Put concrete signatures, transport adapters, event delivery, errors and cancellation here. Different APIs are expected. Introduce a shared abstraction only when demonstrated use cases require it.
 - **Harness** owns scheduling, threading, parallelism, inference loops, model tool registration and delivery of results to the model. Keep these decisions out of the SDK contract. Check that a caller can use the SDK without an LLM.
 
 ## Examples
@@ -20,6 +21,6 @@ Use `TASK_STATE_INPUT_REQUIRED` as a comparison. If the same question arises for
 
 ## Review checklist
 
-- Identify the layer for each finding. Distinguish a core violation, an extension ambiguity an SDK concern and a harness policy decision. Missing repetition of a core rule alone is not a protocol defect.
+- Identify the layer for each finding. Distinguish a core violation, an extension ambiguity, a common SDK behavior, a binding issue and a harness policy decision. Missing repetition of a core rule alone is not a protocol defect.
 - For a proposed wire change, give a concrete interoperability case. Avoid speculative fields and new mechanisms without a current use case.
-- Keep public examples consistent with the wire contract. Check SDK examples separately when affected.
+- Keep public examples consistent with the wire contract. Keep shared checks independent of API names. Check language-specific examples in the corresponding binding.

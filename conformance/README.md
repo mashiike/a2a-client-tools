@@ -49,18 +49,18 @@ For W01/W02 release after observing the receipt. For W03/W04 verify the call is 
 | W07 | Start two W02 calls with values A and B. Release B first. | Distinct call IDs. B resolves while A is pending. Each retains its own value. |
 | W08 | Resubmit an accepted outcome, then send a different result for the same call. | No second settlement. Conflict returns an RPC error. Reference servers acknowledge identical retries while retained. |
 | W09 | Hold W04 past a configured server deadline, observe expiry, then send the late callback before task completion. | SDK returns timeout. Late submission is rejected and cannot change the outcome. |
-| W10 | Initially register A and B. On an accepted follow-up for that task replace B and add C. Omit B's previously false flags. Follow with omitted tools and an empty array. | A remains, B uses both true defaults, C exists. A new task in the same context inherits none. |
-| W11 | Submit duplicate names in one catalog or an invalid schema. Separately submit a callback for W01. | Invalid params (-32602). No partial catalog change and no callback settlement. |
+| W10 | Start with A and B. On separate follow-ups supply changed B and new C, then malformed tools. Repeat with an initially empty catalog. | Original definitions remain unchanged. C stays absent. No extension validation error arises from later tools. A new task in the same context inherits nothing. |
+| W11 | Submit duplicate names in the initial catalog or an invalid initial schema. Separately submit a callback for W01. | Invalid params (-32602). No partial catalog change and no callback settlement. |
 | W12 | Use a selected interface with tenant t. Include ordinary progress before the call. | Both requests carry params.tenant t. Progress triggers no handler. Only the invocation runs. |
 
-For W10 use a supported follow-up boundary, for example a task paused for separate user input after its execution ends. Do not require simultaneous executions on one task. A negative test may use a raw HTTP driver to bypass local validation.
+For W10 use a follow-up the host supports and compare against the same message without tools. Acceptance by the host is outside the test. A negative test may use a raw HTTP driver to bypass local validation.
 
 ## SDK checks
 
 - **S01** Receive an immediate callback before dispatch returns. W02 still returns a pending receipt. Its first read sees the outcome.
 - **S02** With A pending and B completed, await [A,B] in any mode, then all with zero budget. Both snapshots retain input order. Release A and repeat all. Also check failure satisfies any, invalid handles fail as a group and repeated reads preserve outcomes.
 - **S03** Stop one of two waiters. The other still receives the result. Closing a task releases blocked calls and prevents cross-task lookup.
-- **S04** Replace a definition while a call is outstanding. The old call retains its flags and deadline. The next invocation uses the replacement. Test at registry level if concurrent messages are unsupported.
+- **S04** Bind the same task again with different tool metadata. Verify the initial catalog, including an empty one, survives rebinding. A pending call retains its original behavior.
 - **S05** Drop a callback acknowledgement and replay a notification. The default client runs the handler once and retries the same outcome. A read-only subscriber performs no work.
 - **S06** Force dispatch failure. Return failed without a usable handle. Verify that progress and callbacks can still flow during a blocking call.
 

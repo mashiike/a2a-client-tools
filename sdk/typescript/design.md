@@ -11,7 +11,7 @@ Expose shared types, client helpers and server integration separately. Keep Expr
 | --- | --- |
 | createServer(options) | Own task registries, deadline policy and authorization hook. |
 | server.middleware() | Route the callback before the standard Express JSON-RPC handler. |
-| server.bind(requestContext, eventBus) | Apply an accepted catalog and return task-scoped tools. |
+| server.bind(requestContext, eventBus) | Return task-scoped tools using the fixed catalog. |
 | tools.definitions() | Return a read-only copy of the current catalog. |
 | tools.invoke(name, args, options?) | Resolve a Promise of InvocationResult according to the execution flags. |
 | tools.awaitToolCalls(request, options?) | Resolve an ordered snapshot or failed request. Provide the local tool definition separately. |
@@ -37,14 +37,14 @@ Use optional boolean properties with explicit validation and defaults only for m
 
 ## Server integration
 
-1. Advertise the URI. Check requested extensions and call [addActivatedExtension](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/context.ts) before response headers are committed. Read the accepted message metadata. Validate updates before merging into a Map scoped by authorized tenant and task. Replace whole definitions. Keep task state through separate user input.
+1. Advertise the URI. Check requested extensions and call [addActivatedExtension](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/context.ts) before response headers are committed. Validate and store the initial catalog once per authorized task. Reuse it across executions and skip parsing subsequent tools.
 2. Within [AgentExecutor.execute](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/agent_execution/agent_executor.ts), bind the SDK to the supplied ExecutionEventBus. Publish the initial Task first. Register each call with its effective definition before publishing AgentEvent.statusUpdate. Keep the executor active for results the caller needs. Publication failure without settlement clears provisional state.
 3. Use shared authentication and bounded JSON parsing before the method middleware. Pass ordinary methods to the [official handler](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/transports/jsonrpc/jsonrpc_transport_handler.ts). Route only `ClientTools.SubmitResult` locally. Apply the same activation, tenant routing and task authorization policies before accessing outcomes. Validate the payload, settle once and acknowledge with the matching request ID. A failed tool still yields RPC success.
 4. Settle each call once before yielding control to asynchronous work. Clear timers and notify observers. Retain outcomes for repeated reads. Use a single budget for group waits, check current readiness first, and remove listeners after any, all, expiry or local abort. An AbortSignal stops its caller's wait. Only the tool deadline or task lifetime ends the pending operation in the absence of a callback.
 
 ## Client integration
 
-Use the [public client API](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/client/index.ts) with withA2AExtensions and sendMessageStream. Preserve unrelated metadata. Translate typed events at the boundary. The [ProtoJSON codec](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/types/protojson.ts) represents alternatives with $case and value. Keep those wrappers out of extension JSON.
+Use the [public client API](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/client/index.ts) with withA2AExtensions and sendMessageStream. Attach definitions only at task creation. Preserve unrelated metadata. Translate typed events at the boundary. The [ProtoJSON codec](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/types/protojson.ts) represents alternatives with $case and value. Keep those wrappers out of extension JSON.
 
 Reserve the call ID before invoking the handler. Start handler work without awaiting its completion in the stream loop. Observe every rejection. Pass through ordinary progress. By default only the initiating stream dispatches local work. Check local permissions and validate arguments before execution.
 

@@ -6,9 +6,9 @@ This draft defines language-independent SDK behavior. The [v1 extension specific
 
 ## 1. Client registration
 
-Associate each tool with a local handler. Send only the definitions being added or replaced for this task. Reject duplicate names within one update and invalid schemas. Handlers and device credentials stay local.
+Associate each tool with a local handler. Send definitions only at task creation. Validate the initial catalog for duplicate names and invalid schemas. Keep handlers and credentials local.
 
-Apply accepted updates by name. Capture the effective definition for each invocation so replacing a tool cannot change an outstanding promise, its deadline or its expected result.
+Store the initial catalog for the task, including an empty catalog. On subsequent messages skip tools extraction and validation. A missing local registry entry for an existing task does not establish that the task is new.
 
 By default the client SDK executes calls only on the initiating task stream. It treats history and subscriptions as read-only. Applications can choose another execution policy, such as displaying a toast on every subscribed device. Each executor checks the task, reserves the call ID locally before scheduling work, validates arguments and enforces local permissions. Handlers run independently of stream consumption.
 
@@ -107,7 +107,7 @@ Each call to `await_tool_calls` returns its own snapshot. The original dispatch 
 
 ## 6. SDK acceptance checks
 
-- Replace an asynchronous timer while its promise is pending. Omitting blocking in the new definition makes the next call synchronous. The original promise still resolves independently.
+- A later definition cannot change the behavior of an asynchronous timer or the outcome of its pending promise.
 
 - A direct caller can dispatch a timer and retrieve its result without registering a model tool.
 - With the callback withheld, a synchronous call waits while an asynchronous call returns after dispatch. Neither requires a particular thread model.

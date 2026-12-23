@@ -54,7 +54,7 @@ A2A-Extensions: https://mashiike.github.io/experimental-ext-client-tools/v1
 Content-Type: application/json
 ```
 
-Each task starts with an empty catalog. To supply definitions on the initial message or a follow-up message for the same taskId, list the extension URI in message.extensions and send the tools array under that URI in message.metadata. The example uses SendStreamingMessage with SSE.
+To offer tools, list the extension URI in message.extensions and supply the tools array under that URI in message.metadata on the message that creates the task.
 
 ```json
 {
@@ -91,13 +91,13 @@ Each task starts with an empty catalog. To supply definitions on the initial mes
 
 Names MUST be unique within a single tools array. Each tool requires a case-sensitive, nonempty string name, a string description, and an inputSchema for object arguments. Optional timeoutMs is a positive integer in milliseconds. It suggests how long the server should allow for a callback. The server MAY cap this value and uses its own default when omitted. Ignore it when both flags are false. Schemas use [JSON Schema 2020-12](https://json-schema.org/draft/2020-12). Implementations MUST reject external schema references and MUST NOT fetch them.
 
-### Updating the catalog
+### Task scope
 
-Apply messages in the order the server accepts them for the task. Add new names and replace the entire definition for each matching name. Omitted fields in a replacement take their defaults. Other tools remain available. Omitting `tools` or sending `"tools": []` leaves the catalog unchanged.
+The initial catalog is fixed for the lifetime of the task. Missing tools or an empty array creates an empty catalog. Reject an invalid initial catalog with JSON-RPC Invalid params (-32602). The server MUST create a task before invoking tools.
 
-Each call keeps the definition in effect at dispatch, including its callback requirements and deadline. Updates affect only subsequent calls. Discard the catalog when the task ends. No definitions carry over to other tasks in the same context.
+Clients SHOULD omit `tools` for an existing task. Servers MUST ignore that field on subsequent messages without validating or comparing its contents. This rule applies only to the extension field. Message acceptance and processing remain governed by A2A.
 
-Reject an invalid update with JSON-RPC Invalid params (-32602) without changing the catalog. The server MUST create a task before invoking tools.
+Discard the catalog at task termination. Each new task starts independently, even in the same context.
 
 ## 3. Invocation
 
@@ -238,7 +238,7 @@ Clients validate arguments against the local definition and enforce local permis
 
 ## 7. Interoperability checks
 
-- Given A and B, a follow-up containing B and C preserves A, replaces B and adds C. An empty array preserves all three.
+- A task created with A and B retains both original definitions even if a later message supplies a different B and a new C.
 
 - A toast generates one streamed invocation and zero callback requests.
 - A timer permits another tool call before the timer result arrives.

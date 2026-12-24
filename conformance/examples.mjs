@@ -16,8 +16,8 @@ const listen = async server => {
   return server.address().port;
 };
 
-function launch(command, arg) {
-  const child = spawn(command[0], [...command.slice(1), String(arg)], {
+function launch(command, arg, update = false) {
+  const child = spawn(command[0], [...command.slice(1), String(arg), ...(update ? ["--update"] : [])], {
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, NO_PROXY: host, no_proxy: host }
   });
@@ -36,11 +36,12 @@ async function ready(port, server) {
   throw Error("Server did not start");
 }
 
-function observe(endpoint) {
+function observe(endpoint, updating) {
   let sawToast, checkedReplay;
   const toast = new Promise(resolve => { sawToast = resolve; });
   const replay = new Promise(resolve => { checkedReplay = resolve; });
-  let task, catalog, complete = false, failure;
+  const sources = new Map();
+  let task, catalog = [], complete = false, failure;
   const calls = new Map(), replies = [], trace = [];
   function event(data) {
     const {result, error} = JSON.parse(data);
@@ -49,12 +50,13 @@ function observe(endpoint) {
     const update = result.statusUpdate;
     const status = update?.status ?? result.task?.status;
     if (!status) return;
-    assert.notEqual(status.state, "TASK_STATE_INPUT_REQUIRED");
+    if (!updating) assert.notEqual(status.state, "TASK_STATE_INPUT_REQUIRED");
     if (status.state === "TASK_STATE_COMPLETED") complete = true;
     const msg = status.message;
     const call = msg?.parts?.[0]?.data;
     if (call?.type !== "client_tool_call") return;
     assert.ok(task?.id);
+    assert.equal(call.definitionMessageId, sources.get(call.name));
     assert.equal(update.taskId, task.id);
     assert.equal(update.contextId, task.contextId);
     assert.equal(status.state, "TASK_STATE_WORKING");
@@ -76,7 +78,13 @@ function observe(endpoint) {
     const streaming = method === "SendStreamingMessage";
     if (streaming) {
       assert.ok(params.message.extensions.includes(uri));
-      catalog = params.message.metadata[uri].tools;
+      for (const entry of params.message.metadata[uri].tools) {
+        catalog = catalog.filter(d => d.name !== entry.name);
+        if (!entry.deleted) {
+          sources.set(entry.name, params.message.messageId);
+          catalog.push(entry);
+        }
+      }
     } else {
       assert.equal(method, "ClientTools.SubmitResult");
       assert.equal(params.taskId, task.id);
@@ -99,9 +107,22 @@ function observe(endpoint) {
         method: "POST", headers, signal: AbortSignal.timeout(5000),
         body: JSON.stringify({ jsonrpc: "2.0", id, method, params })
       });
-      const reply = await response.json();
+      const body = await response.text();
+      const reply = response.headers.get("content-type")?.startsWith("text/event-stream")
+        ? JSON.parse(body.split(/\r?\n/).find(line => line.startsWith("data:")).slice(5))
+        : JSON.parse(body);
       assert.equal(reply.id, id);
       return reply;
+    }
+    if (streaming && params.message.taskId) {
+      assert.ok(updating);
+      const invalid = structuredClone(params);
+      invalid.message.messageId = crypto.randomUUID();
+      invalid.message.metadata[uri].tools = [
+        { name: "toast", deleted: true }, { name: "broken" }
+      ];
+      const reply = await probe("invalid-update", invalid);
+      assert.equal(reply.error?.code, -32602);
     }
     if (!streaming && calls.get(params.callId) === "size") {
       const toastId = [...calls].find(([, name]) => name === "toast")?.[0];
@@ -189,24 +210,24 @@ async function invalidCatalogs(endpoint) {
   }
 }
 
-async function pair(clientName, serverName, commands) {
+async function pair(clientName, serverName, commands, updating) {
   const reservation = createServer();
   const port = await listen(reservation);
   await new Promise(resolve => reservation.close(resolve));
   const server = launch(commands[serverName].server, port);
-  const monitor = observe(`http://${host}:${port}/a2a`);
+  const monitor = observe(`http://${host}:${port}/a2a`, updating);
   let client, watchdog;
   try {
     await ready(port, server);
     await invalidCatalogs(`http://${host}:${port}/a2a`);
     const external = await listen(monitor.proxy);
-    client = launch(commands[clientName].client, `http://${host}:${external}/a2a`);
+    client = launch(commands[clientName].client, `http://${host}:${external}/a2a`, updating);
     watchdog = setTimeout(() => client.child.kill("SIGKILL"), 15000);
     const [code] = await client.closed;
     monitor.check();
     assert.equal(code, 0);
     assert.match(client.log(), /PASS/);
-    console.log(`PASS ${clientName} → ${serverName}: ${monitor.trace.join(" ")}`);
+    console.log(`PASS ${updating ? "update" : "initial"} ${clientName} → ${serverName}: ${monitor.trace.join(" ")}`);
   } catch (err) {
     console.error({ clientName, serverName, trace: monitor.trace, server: server.log(), client: client?.log() });
     throw err;
@@ -228,6 +249,6 @@ const commands = {
 };
 for (const server of Object.keys(commands)) {
   for (const client of Object.keys(commands)) {
-    await pair(client, server, commands);
+    for (const updating of [false, true]) await pair(client, server, commands, updating);
   }
 }

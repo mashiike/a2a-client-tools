@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -19,11 +20,12 @@ import (
 
 // Call carries a validated invocation to the local permission check and handler.
 type Call struct {
-	TaskID    a2a.TaskID
-	ContextID string
-	CallID    string
-	Name      string
-	Arguments json.RawMessage
+	DefinitionMessageID string
+	TaskID              a2a.TaskID
+	ContextID           string
+	CallID              string
+	Name                string
+	Arguments           json.RawMessage
 }
 
 // ToolError supplies an intentionally public failure code and message.
@@ -47,12 +49,22 @@ type ClientOptions struct {
 	OnError func(Call, error)
 }
 
+type localVersion struct {
+	catalog  catalog
+	handlers map[string]Tool
+}
+type localTask struct {
+	versions map[string]localVersion
+	seen     map[string]bool
+}
+
 type Client struct {
+	mu       sync.Mutex
+	tasks    map[a2a.TaskID]*localTask
 	official *a2aclient.Client
 	endpoint a2a.AgentInterface
 	options  ClientOptions
-	catalog  catalog
-	tools    map[string]Tool
+	initial  localVersion
 }
 
 // NewClient binds the local tools to one selected A2A 1.0 JSON-RPC interface.
@@ -61,16 +73,7 @@ func NewClient(ctx context.Context, endpoint *a2a.AgentInterface, tools []Tool, 
 	if endpoint == nil || endpoint.ProtocolBinding != a2a.TransportProtocolJSONRPC || endpoint.ProtocolVersion != a2a.Version {
 		return nil, errors.New("client tools requires an A2A 1.0 JSON-RPC interface")
 	}
-	definitions := make([]Definition, 0, len(tools))
-	handlers := make(map[string]Tool, len(tools))
-	for _, tool := range tools {
-		if tool.Handle == nil {
-			return nil, fmt.Errorf("client tool %q requires a handler", tool.Definition.Name)
-		}
-		definitions = append(definitions, tool.Definition)
-		handlers[tool.Definition.Name] = tool
-	}
-	catalog, err := compileCatalog(definitions)
+	initial, err := localTools(tools)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +86,7 @@ func NewClient(ctx context.Context, endpoint *a2a.AgentInterface, tools []Tool, 
 	if err != nil {
 		return nil, err
 	}
-	return &Client{official: official, endpoint: selected, options: opts, catalog: catalog, tools: handlers}, nil
+	return &Client{tasks: make(map[a2a.TaskID]*localTask), official: official, endpoint: selected, options: opts, initial: initial}, nil
 }
 
 func (c *Client) Close() error { return c.official.Destroy() }
@@ -104,31 +107,84 @@ func (c *Client) serviceContext(ctx context.Context, offer bool) context.Context
 	return a2aclient.AttachServiceParams(ctx, params)
 }
 
-// SendStreamingMessage offers the registry on a task-creating message. It
-// handles recognizable invocations asynchronously and yields ordinary events.
+func localTools(tools []Tool) (localVersion, error) {
+	definitions := make([]Definition, 0, len(tools))
+	handlers := make(map[string]Tool, len(tools))
+	for _, tool := range tools {
+		if tool.Handle == nil {
+			return localVersion{}, fmt.Errorf("client tool %q requires a handler", tool.Definition.Name)
+		}
+		definitions = append(definitions, tool.Definition)
+		handlers[tool.Definition.Name] = tool
+	}
+	catalog, err := compileCatalog(definitions)
+	if err != nil {
+		return localVersion{}, err
+	}
+
+	return localVersion{catalog, handlers}, nil
+}
+
+// Update is a per-message delta. Names may occur only once.
+type Update struct {
+	Tools  []Tool
+	Delete []string
+}
+
+// SendStreamingMessage offers the initial registry or resumes without changes.
 func (c *Client) SendStreamingMessage(ctx context.Context, request *a2a.SendMessageRequest) iter.Seq2[a2a.Event, error] {
+	return c.send(ctx, request, nil)
+}
+
+// SendUpdate sends changes on an existing task and handles calls using their original registrations.
+func (c *Client) SendUpdate(ctx context.Context, request *a2a.SendMessageRequest, update Update) iter.Seq2[a2a.Event, error] {
+	return c.send(ctx, request, &update)
+}
+
+func (c *Client) send(ctx context.Context, request *a2a.SendMessageRequest, update *Update) iter.Seq2[a2a.Event, error] {
 	return func(yield func(a2a.Event, error) bool) {
-		if request == nil || request.Message == nil {
+		if request == nil || request.Message == nil || request.Message.ID == "" || (update != nil && request.Message.TaskID == "") {
 			yield(nil, a2a.ErrInvalidParams)
 			return
 		}
-		offer := request.Message.TaskID == ""
 		copied := *request
 		message := *request.Message
 		copied.Message = &message
 		copied.Tenant = c.endpoint.Tenant
 		message.Metadata = maps.Clone(message.Metadata)
-		if offer {
+		delete(message.Metadata, URI)
+		var version localVersion
+		var changes []any
+		if message.TaskID == "" {
+			version = c.initial
+		} else if update != nil {
+			var err error
+			version, err = localTools(update.Tools)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			deleted := map[string]bool{}
+			for _, name := range update.Delete {
+				if _, ok := version.handlers[name]; ok || name == "" || deleted[name] {
+					yield(nil, a2a.ErrInvalidParams)
+					return
+				}
+				deleted[name] = true
+				changes = append(changes, map[string]any{"name": name, "deleted": true})
+			}
+		}
+		for _, d := range version.catalog.definitions() {
+			changes = append(changes, d)
+		}
+		if len(changes) > 0 {
 			if message.Metadata == nil {
 				message.Metadata = make(map[string]any)
 			}
-			message.Metadata[URI] = map[string]any{"tools": c.catalog.definitions()}
-			message.Extensions = slices.Clone(message.Extensions)
+			message.Metadata[URI] = map[string]any{"tools": changes}
 			if !slices.Contains(message.Extensions, URI) {
-				message.Extensions = append(message.Extensions, URI)
+				message.Extensions = append(slices.Clone(message.Extensions), URI)
 			}
-		} else {
-			delete(message.Metadata, URI)
 		}
 		inactive := make(chan struct{})
 		stopSubmissions := func() {
@@ -139,8 +195,8 @@ func (c *Client) SendStreamingMessage(ctx context.Context, request *a2a.SendMess
 			}
 		}
 		var task a2a.TaskInfo
-		seen := make(map[string]bool)
-		for event, err := range c.official.SendStreamingMessage(c.serviceContext(ctx, offer), &copied) {
+		var local *localTask
+		for event, err := range c.official.SendStreamingMessage(c.serviceContext(ctx, true), &copied) {
 			if err != nil {
 				stopSubmissions()
 				yield(nil, err)
@@ -148,14 +204,41 @@ func (c *Client) SendStreamingMessage(ctx context.Context, request *a2a.SendMess
 			}
 			if initial, ok := event.(*a2a.Task); ok && task.TaskID == "" {
 				task = initial.TaskInfo()
+				if message.TaskID != "" && message.TaskID != task.TaskID {
+					yield(nil, a2a.ErrInvalidParams)
+					return
+				}
+				c.mu.Lock()
+				local = c.tasks[task.TaskID]
+				if local == nil {
+					local = &localTask{map[string]localVersion{}, map[string]bool{}}
+					c.tasks[task.TaskID] = local
+				}
+				if _, exists := local.versions[message.ID]; !exists && len(changes) > 0 {
+					local.versions[message.ID] = version
+				}
+				c.mu.Unlock()
 			}
 			if eventState(event).Terminal() {
+				c.mu.Lock()
+				if c.tasks[task.TaskID] == local {
+					delete(c.tasks, task.TaskID)
+				}
+				c.mu.Unlock()
 				stopSubmissions()
 			}
-			if call, ok := recognize(event, task); offer && ok {
-				if !seen[call.CallID] {
-					seen[call.CallID] = true
-					go c.handle(ctx, inactive, call, time.Now())
+			if call, ok := recognize(event, task); ok && local != nil {
+				c.mu.Lock()
+				v, known := local.versions[call.DefinitionMessageID]
+				seen := local.seen[call.CallID]
+				if known {
+					local.seen[call.CallID] = true
+				}
+				c.mu.Unlock()
+				if !known {
+					c.report(call, errors.New("unknown definition message"))
+				} else if !seen {
+					go c.handle(ctx, inactive, v, call, time.Now())
 				}
 				continue
 			}
@@ -183,10 +266,10 @@ func recognize(event a2a.Event, task a2a.TaskInfo) (Call, bool) {
 		return Call{}, false
 	}
 	var wire invocation
-	if json.Unmarshal(raw, &wire) != nil || wire.Type != "client_tool_call" || wire.CallID == "" || wire.Name == "" {
+	if json.Unmarshal(raw, &wire) != nil || wire.Type != "client_tool_call" || wire.DefinitionMessageID == "" || wire.CallID == "" || wire.Name == "" {
 		return Call{}, false
 	}
-	return Call{task.TaskID, task.ContextID, wire.CallID, wire.Name, wire.Arguments}, true
+	return Call{wire.DefinitionMessageID, task.TaskID, task.ContextID, wire.CallID, wire.Name, wire.Arguments}, true
 }
 
 func (c *Client) report(call Call, err error) {
@@ -195,13 +278,13 @@ func (c *Client) report(call Call, err error) {
 	}
 }
 
-func (c *Client) handle(ctx context.Context, inactive <-chan struct{}, call Call, received time.Time) {
-	registration, known := c.catalog.tools[call.Name]
+func (c *Client) handle(ctx context.Context, inactive <-chan struct{}, version localVersion, call Call, received time.Time) {
+	registration, known := version.catalog.tools[call.Name]
 	if !known {
 		c.report(call, errors.New("unknown client tool"))
 		return
 	}
-	tool := c.tools[call.Name]
+	tool := version.handlers[call.Name]
 	var value json.RawMessage
 	var err error
 	switch {

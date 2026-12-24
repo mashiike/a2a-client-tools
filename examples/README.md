@@ -33,6 +33,10 @@ node examples/typescript/client.mjs http://127.0.0.1:8080/a2a
 
 Look for PASS in the client output, then stop the server with Ctrl+C.
 
+## Resume with a delta
+
+Append `--update` to either client command. The server asks for confirmation (INPUT_REQUIRED). The client resumes the same task, replacing timer, adding size and deleting obsolete. Toast and animation still use their first message ID. This extra input simulates a user decision. Tool callbacks themselves never require user input.
+
 ## What to look for
 
 | Tool | Flags (returnsResult, blocking) | Server sees | Callback |
@@ -50,6 +54,6 @@ The client receives timer first. The server continues with the other tools befor
 node conformance/examples.mjs
 ```
 
-The runner starts fresh processes on ephemeral loopback ports and prints a trace for each language pair. An arrow pointing right marks an invocation. An arrow pointing left marks a client submission. A local HTTP observer checks the real envelopes and holds back the timer result to exercise asynchronous progress. It also rejects invalid catalogs and probes missing, duplicate and conflicting results without requiring special behavior in the example programs.
+The runner starts fresh processes on ephemeral loopback ports and prints two traces for each language pair (initial and update). An arrow pointing right marks an invocation. An arrow pointing left marks a client submission. A local HTTP observer checks the real envelopes and holds back the timer result to exercise asynchronous progress. It also rejects invalid catalogs and probes missing, duplicate and conflicting results without requiring special behavior in the example programs.
 
 This smoke test exercises all four execution modes. The [full test plan](../conformance/README.md) includes further scenarios, including task resumption and multi-tenant routing.

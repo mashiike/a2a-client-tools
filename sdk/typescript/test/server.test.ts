@@ -15,12 +15,12 @@ const schema = {
 const base = { name: "probe", description: "Return the supplied value when released.", inputSchema: schema };
 const positiveScope: AuthorizedScope = { owner: "owner", tenant: "t" };
 
-function request(tools: unknown, followUp = false, taskId = "task") {
+function request(tools: unknown, followUp = false, taskId = "task", messageId = "m1") {
   return new RequestContext(
     SendMessageRequest.fromJSON({
       tenant: "t",
       message: {
-        messageId: "m1",
+        messageId,
         role: "ROLE_USER",
         taskId: followUp ? taskId : undefined,
         parts: [{ text: "Run tools." }],
@@ -121,20 +121,49 @@ test("S03 aborts one waiter, preserves other waiters, and closes outstanding cal
   assert.deepEqual(sdk.definitions(context), []);
 });
 
-test("S04 keeps original and empty catalogs on follow-ups", async () => {
-  for (const initial of [[{ ...base, blocking: false }], []]) {
-    const { sdk, context } = await setup(initial);
-    for (const change of [[{ ...base, name: "new" }], "malformed"]) {
-      const followUp = request(change, true);
-      sdk.admit(followUp.request, followUp.context, true);
-      await sdk.register(followUp);
-      assert.deepEqual(sdk.definitions(followUp), sdk.definitions(context));
-    }
-    const unknown = request([{ ...base, name: "new" }], true, "unknown");
-    sdk.admit(unknown.request, unknown.context, true);
-    await sdk.register(unknown);
-    assert.deepEqual(sdk.definitions(unknown), []);
+test("S04 snapshots survive replacement, deletion and delayed retries", async () => {
+  const old = { ...base, blocking: false };
+  const { sdk, context, bus, events, submit } = await setup([old]);
+  const first = sdk.snapshot(context);
+  const update = async (id: string, changes: unknown) => {
+    const next = request(changes, true, "task", id);
+    sdk.admit(next.request, next.context, true);
+    await sdk.register(next);
+  };
+  const receipt = await first.invoke(bus, "probe", { value: 1 });
+  assert.ok(receipt.status === "pending");
+  const changed = { ...old, returnsResult: false };
+  const changes = [changed, { ...base, name: "added" }];
+  const rejected = request(changes, true, "task", "rejected");
+  sdk.admit(rejected.request, rejected.context, true);
+  assert.deepEqual(sdk.definitions(context), first.definitions);
+  await update("m2", changes);
+  const second = sdk.snapshot(context);
+  assert.equal((await second.invoke(bus, "probe", { value: 2 })).status, "dispatched");
+  await assert.rejects(update("bad", [{ name: "added", deleted: true }, { name: "invalid" }]));
+  await assert.rejects(update("bad", [base, { name: "probe", deleted: true }]));
+  await update("m3", [{ name: "probe", deleted: true }]);
+  await update("m2", changes);
+  await update("m1", [old]);
+  await update("m4", []);
+  assert.deepEqual(sdk.definitions(context).map(t => [t.name, t.definitionMessageId]), [["added", "m2"]]);
+  assert.equal((await first.invoke(bus, "probe", { value: 3 })).status, "pending");
+  assert.deepEqual(events.map(e => e.definitionMessageId), ["m1", "m2", "m1"]);
+  submit(receipt.call_id, { status: "completed", result: 1 });
+  assert.deepEqual(await sdk.awaitToolCalls(context, { call_ids: [receipt.call_id] }),
+    { results: [{ call_id: receipt.call_id, status: "completed", result: 1 }] });
+  sdk.closeTask(positiveScope, "task");
+});
+
+test("an empty task can acquire tools but a missing task cannot", async () => {
+  const { sdk, context } = await setup([]);
+  for (const id of ["task", "unknown"]) {
+    const next = request([base], true, id, "new");
+    sdk.admit(next.request, next.context, true);
+    await sdk.register(next);
+    assert.equal(sdk.definitions(next).length, id === "task" ? 1 : 0);
   }
+  assert.equal(sdk.definitions(context)[0]?.definitionMessageId, "new");
 });
 
 test("S06 dispatch failures yield no handle and blocking waits accept callbacks", async () => {
@@ -176,4 +205,15 @@ test("fire and forget ignores deadlines and rejects any callback", async () => {
   ]);
   assert.deepEqual(await sdk.invoke(context, bus, base.name, { value: 7 }), { status: "dispatched" });
   assert.throws(() => submit(events[0]!.callId, { status: "completed" }), SubmissionError);
+});
+
+test("concurrent registrations preserve independent deltas and isolate inactive sends", async () => {
+  const { sdk, context } = await setup([]);
+  const messages = ["a", "b"].map(name => request([{ ...base, name }], true, "task", name));
+  for (const next of messages) sdk.admit(next.request, next.context, true);
+  await Promise.all(messages.map(next => sdk.register(next)));
+  const inactive = request([{ name: "a", deleted: true }], true, "task", "inactive");
+  await sdk.register(inactive);
+  assert.deepEqual(sdk.definitions(inactive), []);
+  assert.deepEqual(sdk.definitions(context).map(t => t.name).sort(), ["a", "b"]);
 });

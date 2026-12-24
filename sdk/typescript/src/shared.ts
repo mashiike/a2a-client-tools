@@ -17,6 +17,7 @@ export interface ToolDefinition {
 }
 
 export interface ToolCall {
+  definitionMessageId: string;
   taskId: string;
   contextId: string;
   callId: string;
@@ -161,4 +162,22 @@ export function failed(error: string): Failed {
 
 export function isNonempty(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
+}
+
+export interface Deletion { name: string; deleted: true }
+
+export function compileDelta(entries: unknown) {
+  const removed = new Set<string>();
+  const definitions: unknown[] = [];
+  if (entries !== undefined && !Array.isArray(entries)) throw new TypeError("Expected a tool array.");
+  for (const entry of entries ?? []) {
+    if (isObject(entry) && Object.hasOwn(entry, "deleted")) {
+      if (entry.deleted !== true || !isNonempty(entry.name) || Object.keys(entry).length !== 2 ||
+          removed.has(entry.name)) throw new TypeError("Invalid tool deletion.");
+      removed.add(entry.name);
+    } else definitions.push(entry);
+  }
+  const tools = compileCatalog(definitions);
+  for (const name of removed) if (tools.has(name)) throw new TypeError("Duplicate tool name.");
+  return { tools, removed };
 }

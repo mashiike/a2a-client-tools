@@ -3,7 +3,7 @@ import {
   ServiceParameters, withA2AExtensions, withA2AVersion, type Client, type RequestOptions
 } from "@a2a-js/sdk/client";
 import {
-  compileCatalog, expectsCallback, EXTENSION_URI, isJson, isNonempty, isObject, SUBMIT_METHOD,
+  compileDelta, type Deletion, type RegisteredTool, expectsCallback, EXTENSION_URI, isJson, isNonempty, isObject, SUBMIT_METHOD,
   type JsonObject, type Submission, type ToolCall, type ToolDefinition
 } from "./shared.js";
 
@@ -22,7 +22,7 @@ export interface ClientOptions {
 }
 
 export interface PrepareOptions {
-  /** Set false for subscriptions, or true to opt into executing on a follow-up. */
+  /** Set false for read-only streams such as subscriptions. */
   execute?: boolean;
   signal?: AbortSignal;
   headers?: HeadersInit;
@@ -77,8 +77,8 @@ function decodeCall(event: StreamResponse, task: { id: string; contextId: string
   if (content?.$case !== "data") return;
   const data: unknown = content.value;
   if (!isObject(data) || data.type !== "client_tool_call" || !isNonempty(data.name) || !isNonempty(data.callId) ||
-    !isObject(data.arguments) || !isJson(data.arguments)) return;
-  return { taskId, contextId, callId: data.callId, name: data.name, arguments: structuredClone(data.arguments) };
+    !isNonempty(data.definitionMessageId) || !isObject(data.arguments) || !isJson(data.arguments)) return;
+  return { taskId, contextId, definitionMessageId: data.definitionMessageId, callId: data.callId, name: data.name, arguments: structuredClone(data.arguments) };
 }
 
 function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): {
@@ -113,6 +113,9 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export function createClientToolsClient(options: ClientOptions) {
+  type Version = { catalog: Map<string, RegisteredTool>; handlers: Map<string, Pick<LocalTool, "handle" | "allow">> };
+  type LocalTask = { versions: Map<string, Version>; handled: Set<string> };
+  const tasks = new Map<string, LocalTask>();
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const configuredHeaders = new Headers(options.headers);
 
@@ -160,33 +163,32 @@ export function createClientToolsClient(options: ClientOptions) {
     throw new Error("The tool callback acknowledgement could not be verified.");
   }
 
-  function prepare(message: Message, tools: readonly LocalTool[], settings: PrepareOptions = {}): PreparedClientTools {
+  function prepare(message: Message, tools: readonly (LocalTool | Deletion)[], settings: PrepareOptions = {}): PreparedClientTools {
     const expectedTaskId = message.taskId;
     const expectedContextId = message.contextId;
-    const initiating = !expectedTaskId;
-    const catalog = compileCatalog(tools.map(tool => tool.definition));
-    const handlers = new Map(tools.map(tool => [
-      tool.definition.name, { handle: tool.handle, allow: tool.allow }
-    ]));
-    const prepared = { ...message };
-    if (initiating) {
-      const extension = message.metadata?.[EXTENSION_URI] as unknown;
-      prepared.metadata = {
-        ...message.metadata,
-        [EXTENSION_URI]: {
-          ...(isObject(extension) ? extension : {}),
-          tools: Array.from(catalog.values(), ({ definition }) => definition)
-        }
-      };
-      prepared.extensions = Array.from(new Set([...message.extensions, EXTENSION_URI]));
-    } else if (isObject(message.metadata?.[EXTENSION_URI])) {
-      const extension = { ...message.metadata?.[EXTENSION_URI] };
-      delete extension.tools;
-      prepared.metadata = { ...message.metadata, [EXTENSION_URI]: extension };
+    const { tools: catalog, removed } = compileDelta(tools.map(t => "definition" in t ? t.definition : t));
+    const handlers = new Map<string, Pick<LocalTool, "handle" | "allow">>();
+    for (const tool of tools) if ("definition" in tool) {
+      handlers.set(tool.definition.name, { ...tool });
     }
-
+    const prepared = { ...message };
+    const extension = message.metadata?.[EXTENSION_URI] as unknown;
+    const metadata = isObject(extension) ? { ...extension } : {};
+    delete metadata.tools;
+    if (tools.length) {
+      if (!message.messageId) throw new TypeError("Missing message ID.");
+      metadata.tools = [
+        ...Array.from(catalog.values(), ({ definition }) => definition),
+        ...Array.from(removed, name => ({ name, deleted: true }))
+      ];
+      prepared.extensions = Array.from(new Set([...message.extensions, EXTENSION_URI]));
+    }
+    if (tools.length || isObject(extension)) {
+      prepared.metadata = { ...message.metadata, [EXTENSION_URI]: metadata };
+    }
     const controller = new AbortController();
-    const handled = new Set<string>();
+    let local: LocalTask | undefined;
+    let key: string | undefined;
     let task: { id: string; contextId: string } | undefined;
     function stop() {
       settings.signal?.removeEventListener("abort", stop);
@@ -200,8 +202,9 @@ export function createClientToolsClient(options: ClientOptions) {
     };
 
     async function execute(call: ToolCall): Promise<void> {
-      const registered = catalog.get(call.name);
-      const handler = handlers.get(call.name);
+      const version = local?.versions.get(call.definitionMessageId);
+      const registered = version?.catalog.get(call.name);
+      const handler = version?.handlers.get(call.name);
       if (!registered || !handler) {
         report(new Error("Unknown client tool."), call);
         return;
@@ -258,6 +261,11 @@ export function createClientToolsClient(options: ClientOptions) {
       if (!controller.signal.aborted) report(new Error("Tool callback could not be delivered."), call);
     }
 
+    function finish() {
+      if (key && tasks.get(key) === local) tasks.delete(key);
+      stop();
+    }
+
     function handleEvent(event: StreamResponse): ToolCall | undefined {
       const payload = event.payload;
       if (payload?.$case === "task" && task === undefined) {
@@ -265,15 +273,27 @@ export function createClientToolsClient(options: ClientOptions) {
         if (isNonempty(id) && isNonempty(contextId) &&
           (!expectedTaskId || id === expectedTaskId) && (!expectedContextId || contextId === expectedContextId)) {
           task = { id, contextId };
-          if (isTerminal(status?.state)) stop();
+          key = JSON.stringify([settings.tenant ?? options.tenant ?? "", id]);
+          if (settings.execute !== false && !controller.signal.aborted) {
+            local = tasks.get(key) ?? { versions: new Map(), handled: new Set() };
+            tasks.set(key, local);
+            if (tools.length && !local.versions.has(message.messageId)) {
+              local.versions.set(message.messageId, { catalog, handlers });
+            }
+          }
+          if (isTerminal(status?.state)) finish();
         }
       }
       if (!task) return;
       if (payload?.$case === "statusUpdate" && payload.value.taskId === task.id &&
-        payload.value.contextId === task.contextId && isTerminal(payload.value.status?.state)) stop();
+        payload.value.contextId === task.contextId && isTerminal(payload.value.status?.state)) finish();
       const call = decodeCall(event, task);
-      if (!call || !(settings.execute ?? initiating) || controller.signal.aborted || handled.has(call.callId)) return call;
-      handled.add(call.callId);
+      if (!call || !local || controller.signal.aborted || local.handled.has(call.callId)) return call;
+      if (!local.versions.has(call.definitionMessageId)) {
+        report(new Error("Unknown definition message."), call);
+        return call;
+      }
+      local.handled.add(call.callId);
       void execute(call).catch(() => report(new Error("Tool handling failed."), call));
       return structuredClone(call);
     }
@@ -284,7 +304,7 @@ export function createClientToolsClient(options: ClientOptions) {
   async function* sendMessageStream(
     client: Client,
     params: SendMessageRequest,
-    tools: readonly LocalTool[],
+    tools: readonly (LocalTool | Deletion)[],
     requestOptions: RequestOptions = {}
   ): AsyncGenerator<StreamResponse, void, undefined> {
     if (!params.message) throw new TypeError("An A2A message is required.");

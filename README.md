@@ -1,6 +1,6 @@
 # Client Tools for A2A
 
-An independent draft extension for A2A 1.0 with experimental Go and TypeScript reference implementations. A client offers local tools when creating a task. The server requests a call through a WORKING event. When the call needs a reply, the client posts it to the same JSON-RPC endpoint.
+An independent draft extension for A2A 1.0 with experimental Go and TypeScript reference implementations. A client offers local tools when creating a task and can update individual tools on accepted follow-ups. The server requests a call through a WORKING event. When the call needs a reply, the client posts it to the same JSON-RPC endpoint.
 
 [Run the four example pairings](examples/README.md) · [Protocol](docs/v1/index.md) · [SDK behavior](sdk/specification.md) · [Test plan](conformance/README.md)
 
@@ -10,6 +10,8 @@ An independent draft extension for A2A 1.0 with experimental Go and TypeScript r
 | TypeScript | [SDK](sdk/typescript/) | [Event bus and middleware](examples/typescript/server.mjs) | [Streaming client](examples/typescript/client.mjs) |
 
 The same four tools run in each pairing. The timer gives the server a handle immediately. The server dispatches a toast without a callback, waits for an animation to finish, reads a value synchronously and retrieves the timer result. No LLM or provider credentials are required.
+
+The current pre-release draft requires `definitionMessageId` on invocations. Upgrade both peers together when moving from the earlier fixed-catalog prototype.
 
 ## Scope
 

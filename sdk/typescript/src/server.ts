@@ -9,7 +9,7 @@ import { JsonRpcRequestMalformedError } from "@a2a-js/sdk/errors";
 import type { SendMessageRequest } from "@a2a-js/sdk";
 import type { Request, RequestHandler } from "express";
 import {
-  compileCatalog, expectsCallback, EXTENSION_URI, failed, isJson, isNonempty, isObject,
+  compileDelta, expectsCallback, EXTENSION_URI, failed, isJson, isNonempty, isObject,
   SUBMIT_METHOD, type AwaitResult, type CallSnapshot, type InvocationResult,
   type Outcome, type RegisteredTool, type Submission, type ToolDefinition
 } from "./shared.js";
@@ -44,8 +44,11 @@ interface Call {
   observers: Set<() => void>;
 }
 
+type Versioned = RegisteredTool & { definition: Readonly<ToolDefinition & { definitionMessageId: string }> };
+
 interface TaskTools {
-  catalog: Map<string, RegisteredTool>;
+  catalog: Map<string, Versioned>;
+  applied: Set<string>;
   calls: Map<string, Call>;
 }
 
@@ -70,12 +73,27 @@ function taskKey(scope: AuthorizedScope, taskId: string): string {
   return JSON.stringify([scope.tenant ?? "", scope.owner, taskId]);
 }
 
-function readCatalog(message: SendMessageRequest["message"]): Map<string, RegisteredTool> {
-  if (!message?.extensions.includes(EXTENSION_URI)) return new Map();
+function readDelta(message: SendMessageRequest["message"]) {
+  if (!message?.extensions.includes(EXTENSION_URI)) return;
   const metadata: unknown = message.metadata?.[EXTENSION_URI];
-  if (metadata === undefined) return new Map();
+  if (metadata === undefined) return;
   if (!isObject(metadata)) throw new TypeError("Invalid client tools metadata.");
-  return compileCatalog(metadata.tools);
+  const { tools, removed } = compileDelta(metadata.tools);
+  if (!tools.size && !removed.size) return;
+  if (!isNonempty(message.messageId)) throw new TypeError("Missing message ID.");
+  return { id: message.messageId, tools, removed };
+}
+
+function apply(task: TaskTools, delta: ReturnType<typeof readDelta>) {
+  if (!delta || task.applied.has(delta.id)) return;
+  const next = new Map(task.catalog);
+  for (const name of delta.removed) next.delete(name);
+  for (const [name, tool] of delta.tools) {
+    const definition = Object.freeze({ ...tool.definition, definitionMessageId: delta.id });
+    next.set(name, { definition, validate: tool.validate });
+  }
+  task.catalog = next;
+  task.applied.add(delta.id);
 }
 
 function timerUntil(deadline: number, callback: () => void): () => void {
@@ -140,7 +158,7 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
   }
 
   const tasks = new Map<string, TaskTools>();
-  const admitted = new WeakMap<ServerCallContext, Map<string, RegisteredTool>>();
+  const admitted = new WeakMap<ServerCallContext, ReturnType<typeof readDelta>>();
   const requests = new WeakMap<RequestContext, { key: string; task: TaskTools | undefined }>();
 
   async function authorizedScope(context: ServerCallContext, taskId: string): Promise<AuthorizedScope | undefined> {
@@ -152,12 +170,10 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
   // Call synchronously in the handler before returning the upstream generator.
   function admit(request: SendMessageRequest, context: ServerCallContext, streaming: boolean): void {
     if (!streaming || !context.requestedExtensions?.includes(EXTENSION_URI)) return;
-    if (!request.message?.taskId) {
-      try {
-        admitted.set(context, readCatalog(request.message));
-      } catch {
-        throw new JsonRpcRequestMalformedError({ message: "Invalid initial client tools catalog." });
-      }
+    try {
+      admitted.set(context, readDelta(request.message));
+    } catch {
+      throw new JsonRpcRequestMalformedError({ message: "Invalid client tools delta." });
     }
     context.addActivatedExtension(EXTENSION_URI);
   }
@@ -169,9 +185,11 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
     const key = taskKey(scope, context.taskId);
     if (requests.has(context)) return scope;
     if (!context.task && !tasks.has(key)) {
-      tasks.set(key, { catalog: admitted.get(context.context) ?? new Map(), calls: new Map() });
-      admitted.delete(context.context);
+      tasks.set(key, { catalog: new Map(), applied: new Set(), calls: new Map() });
     }
+    const task = tasks.get(key);
+    if (task) apply(task, admitted.get(context.context));
+    admitted.delete(context.context);
     requests.set(context, { key, task: tasks.get(key) });
     return scope;
   }
@@ -181,20 +199,30 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
     if (registration && tasks.get(registration.key) === registration.task) return registration.task;
   }
 
-  function definitions(context: RequestContext): readonly Readonly<ToolDefinition>[] {
-    return Object.freeze(Array.from(getTask(context)?.catalog.values() ?? [], tool => tool.definition));
+  function snapshot(context: RequestContext) {
+    const catalog = context.context.activatedExtensions?.includes(EXTENSION_URI)
+      ? getTask(context)?.catalog : undefined;
+    return Object.freeze({
+      definitions: Object.freeze(Array.from(catalog?.values() ?? [], tool => tool.definition)),
+      invoke: (bus: ExecutionEventBus, name: string, args: unknown, signal?: AbortSignal) =>
+        dispatch(context, bus, catalog?.get(name), name, args, signal)
+    });
   }
 
-  async function invoke(
-    context: RequestContext,
-    bus: ExecutionEventBus,
-    name: string,
-    args: unknown,
-    signal?: AbortSignal,
+  function definitions(context: RequestContext) {
+    return snapshot(context).definitions;
+  }
+
+  function invoke(context: RequestContext, bus: ExecutionEventBus, name: string, args: unknown, signal?: AbortSignal) {
+    return snapshot(context).invoke(bus, name, args, signal);
+  }
+
+  async function dispatch(
+    context: RequestContext, bus: ExecutionEventBus, tool: Versioned | undefined,
+    name: string, args: unknown, signal?: AbortSignal
   ): Promise<InvocationResult> {
     signal?.throwIfAborted();
     const task = getTask(context);
-    const tool = task?.catalog.get(name);
     if (!task || !tool || !context.context.activatedExtensions?.includes(EXTENSION_URI)) {
       return failed("Client tool is unavailable.");
     }
@@ -228,7 +256,7 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
             contextId: context.contextId,
             role: Role.ROLE_AGENT,
             extensions: [EXTENSION_URI],
-            parts: [{ data: { type: "client_tool_call", callId, name, arguments: structuredClone(args) } }]
+            parts: [{ data: { type: "client_tool_call", definitionMessageId: tool.definition.definitionMessageId, callId, name, arguments: structuredClone(args) } }]
           })
         },
         metadata: undefined
@@ -372,5 +400,5 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
     };
   }
 
-  return { admit, register, authorizedScope, definitions, invoke, awaitToolCalls, closeTask, acceptResult, middleware };
+  return { admit, register, snapshot, authorizedScope, definitions, invoke, awaitToolCalls, closeTask, acceptResult, middleware };
 }

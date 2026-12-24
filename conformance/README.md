@@ -53,7 +53,7 @@ For W01/W02 release after observing the receipt. For W03/W04 verify the call is 
 | W07 | Start two W02 calls with values A and B. Release B first. | Distinct call IDs. B resolves while A is pending. Each retains its own value. |
 | W08 | Resubmit an accepted outcome, then send a different result for the same call. | No second settlement. Conflict returns an RPC error. Reference servers acknowledge identical retries while retained. |
 | W09 | Hold W04 past a configured server deadline, observe expiry, then send the late callback before task completion. | SDK returns timeout. Late submission is rejected and cannot change the outcome. |
-| W10 | Start with A and B. On separate follow-ups supply changed B and new C, then malformed tools. Repeat with an initially empty catalog. | Original definitions remain unchanged. C stays absent. No extension validation error arises from later tools. A new task in the same context inherits nothing. |
+| W10 | Offer A and B from m1. Replace B and add C from m2. Remove B from m3. Replay m2. Try a mixed valid/invalid delta. | A retains m1, C retains m2, B stays absent. Invalid params (-32602) changes nothing. Older selected calls identify their original source. |
 | W11 | Submit duplicate names in the initial catalog or an invalid initial schema. Separately submit a callback for W01. | Invalid params (-32602). No partial catalog change and no callback settlement. |
 | W12 | Use a selected interface with tenant t. Include ordinary progress before the call. | Both requests carry params.tenant t. Progress triggers no handler. Only the invocation runs. |
 
@@ -64,8 +64,9 @@ For W10 use a follow-up the host supports and compare against the same message w
 - **S01** Receive an immediate callback before dispatch returns. W02 still returns a pending receipt. Its first read sees the outcome.
 - **S02** With A pending and B completed, await [A,B] in any mode, then all with zero budget. Both snapshots retain input order. Release A and repeat all. Also check failure satisfies any, invalid handles fail as a group and repeated reads preserve outcomes.
 - **S03** Stop one of two waiters. The other still receives the result. Closing a task releases blocked calls and prevents cross-task lookup.
-- **S04** Process a subsequent message for the same task containing different definitions. The initial catalog, including an empty one, remains unchanged. An outstanding call retains its original behavior.
+- **S04** Hold a snapshot across atomic replacement and deletion. Compare the source ID and callback contract on old and new calls. Verify delayed replay, updates to empty catalogs, rejected updates and settlement of outstanding calls.
 - **S05** Drop a callback acknowledgement and replay a notification. The default client runs the handler once and retries the same outcome. A read-only subscriber performs no work.
 - **S06** Force dispatch failure. Return failed without a usable handle. Verify that progress and callbacks can still flow during a blocking call.
 
 Reference design notes: [Go](../sdk/go/design.md) and [TypeScript](../sdk/typescript/design.md).
+

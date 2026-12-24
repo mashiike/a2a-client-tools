@@ -22,7 +22,7 @@ const invocation = StreamResponse.fromJSON({
         contextId: "c1",
         role: "ROLE_AGENT",
         extensions: [EXTENSION_URI],
-        parts: [{ data: { type: "client_tool_call", callId: "call-1", name: "probe", arguments: { value: null } } }]
+        parts: [{ data: { type: "client_tool_call", definitionMessageId: "m1", callId: "call-1", name: "probe", arguments: { value: null } } }]
       }
     }
   }
@@ -124,4 +124,29 @@ test("completion-only omits result, failed execution is sanitized and fire-and-f
     }
     session.stop();
   }
+});
+
+test("a resumed stream resolves both old and new handlers and ignores unknown origins", async () => {
+  const seen: string[] = [], errors: Error[] = [];
+  const client = createClientToolsClient({ endpoint: "https://example.invalid", onError: e => errors.push(e) });
+  const tool = (tag: string) => ({
+    definition: { ...definition, returnsResult: false }, handle: () => { seen.push(tag); }
+  });
+  const first = client.prepare(message, [tool("old")]);
+  first.handleEvent(initial);
+  first.stop();
+  const next = client.prepare({ ...message, taskId: "t1", messageId: "m3" }, [tool("new")]);
+  next.handleEvent(initial);
+  for (const id of ["m1", "m3", "m1", "unknown"]) {
+    const event = structuredClone(invocation);
+    const payload = event.payload;
+    assert.ok(payload?.$case === "statusUpdate");
+    const part = payload.value.status!.message!.parts[0]!.content;
+    assert.ok(part?.$case === "data");
+    Object.assign(part.value, { definitionMessageId: id, callId: "call-" + id });
+    next.handleEvent(event);
+  }
+  assert.deepEqual(seen, ["old", "new"]);
+  assert.equal(errors.length, 1);
+  next.stop();
 });

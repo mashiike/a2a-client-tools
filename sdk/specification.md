@@ -8,9 +8,9 @@ This document defines what an application can do with either SDK and what it can
 
 | Capability | Observable behavior |
 | --- | --- |
-| Offer tools | Associate definitions with local handlers. Validate the initial catalog, including duplicate names and schemas. Send only definitions. Preserve unrelated message metadata. |
-| Recognize calls | Identify the task, call and arguments from invocation events. Pass other A2A events through without triggering tools. |
-| Execute locally | Check arguments and local permissions. By default execute once per task and call on the initiating stream. Treat replay and other subscriptions as read-only. Applications can choose a different policy. |
+| Offer tools | Associate definitions with local handlers. Validate each delta including deletions, duplicate names and schemas. Send definitions and deletion markers without local handlers. Preserve unrelated message metadata. |
+| Recognize calls | Identify the task, source message, tool name, call and arguments from invocation events. Pass other A2A events through without triggering tools. |
+| Execute locally | Check arguments and local permissions. By default execute once per task and call across initiating and follow-up streams of one client. Treat subscriptions as read-only. Resolve the original handler even after replacement when retained. Never fall back to a different version. Applications can choose a different policy. |
 | Return outcomes | Apply the protocol flags. Preserve explicit false, distinguish JSON null from absence, and sanitize handler errors. Report failures locally when no reply is due. |
 | Recover from a lost acknowledgement | Retry the same outcome with bounded backoff while the task is active. Stop on expiry or rejection. Never rerun a handler to retry delivery. |
 
@@ -18,7 +18,15 @@ A slow handler must allow unrelated events to reach the application.
 
 ## 2. Server capabilities
 
-Expose the effective definitions for an authorized task, invoke a registered name with JSON arguments, receive outcomes and let callers retrieve asynchronous results. A follow-up uses the original definitions even when the initial catalog was empty. Missing local state for an existing task never authorizes a new registration.
+Expose the effective definitions for an authorized task, invoke a registered name with JSON arguments, receive outcomes and let callers retrieve asynchronous results. Expose each definition’s source message ID. Empty catalogs can receive additions. An inactive request cannot publish changes or dispatch new calls through its own binding. It leaves other bindings and existing calls alone. Missing local state for an existing task never authorizes a new registration.
+
+### Acceptance and snapshots
+
+Validate the whole delta before allowing any change. Publish one complete update when the host accepts the message for task processing. Receiving a request or negotiating activation alone is insufficient. A rejected message leaves the catalog intact. Concurrent updates serialize at publication. Deduplicate applied message IDs for the life of the task. No ordering is inferred from ID values.
+
+Each acquisition returns a stable view. Additions, full replacements and deletions are visible on the next acquisition. The harness chooses when to refresh. Resolving a name through a retained view uses its original arguments schema, flags, timeout and source message ID, even after deletion. Dispatch still requires a live execution channel. A view does not keep a task alive. Pending results remain readable by their original call IDs independent of catalog changes.
+
+A nonblocking call may remain unanswered when the task ends. Await any required outcome before final completion. Unavailable historical handlers may be skipped or fail according to the wire contract.
 
 `blocking` controls when a single server SDK invocation returns to its caller. A synchronous invocation waits for settlement. An asynchronous invocation returns after dispatch. The independent `returnsResult` flag determines whether successful execution produces a value.
 
@@ -102,3 +110,4 @@ Each call to `await_tool_calls` returns its own snapshot. The original dispatch 
 ## 6. Verification and bindings
 
 The [shared checks](../conformance/README.md) exercise these capabilities through each SDK's public surface. The [Go](go/design.md) and [TypeScript](typescript/design.md) proposals specify integration with their respective official SDKs. Neither proposal defines requirements for the other.
+

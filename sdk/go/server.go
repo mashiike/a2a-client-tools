@@ -65,6 +65,7 @@ type taskKey struct {
 type taskScope struct {
 	mu        sync.Mutex
 	catalog   catalog
+	applied   map[string]bool
 	calls     map[string]*callState
 	changed   chan struct{}
 	started   bool
@@ -146,8 +147,8 @@ func (admission) Before(ctx context.Context, callCtx *a2asrv.CallContext, req *a
 	if !ok || send == nil || !callCtx.Extensions().Requested(Extension()) {
 		return ctx, nil, nil
 	}
-	if send.Message != nil && send.Message.TaskID == "" {
-		definitions, err := initialCatalog(send.Message)
+	if send.Message != nil {
+		definitions, err := parseDelta(send.Message)
 		if err != nil {
 			return ctx, nil, a2a.NewError(a2a.ErrInvalidParams, "Invalid client tool catalog.")
 		}
@@ -175,12 +176,13 @@ var ErrTaskClosed = errors.New("client tools: task closed")
 
 // Session exposes the catalog and event sink only during the current execution.
 type Session struct {
-	mu      sync.Mutex
-	server  *Server
-	scope   *taskScope
-	info    a2a.TaskInfo
-	emit    func(a2a.Event, error) bool
-	stopped chan struct{}
+	inactive bool
+	mu       sync.Mutex
+	server   *Server
+	scope    *taskScope
+	info     a2a.TaskInfo
+	emit     func(a2a.Event, error) bool
+	stopped  chan struct{}
 }
 
 // FromContext returns the Session installed by WrapExecutor.
@@ -193,26 +195,32 @@ func (e *wrappedExecutor) Execute(ctx context.Context, exec *a2asrv.ExecutorCont
 	return func(yield func(a2a.Event, error) bool) {
 		key := taskKey{exec.Tenant, exec.TaskID}
 		scope := e.server.task(key)
-		if scope == nil && exec.StoredTask == nil && exec.Message != nil && exec.Message.TaskID == "" {
-			definitions, admitted := ctx.Value(admittedKey{}).(catalog)
-			if !admitted && requestedInExecution(exec) {
-				// Some hosts detach the execution from the admission context.
+		active := false
+		if exec.Message != nil {
+			delta, admitted := ctx.Value(admittedKey{}).(catalog)
+			active = admitted || requestedInExecution(exec)
+			if !admitted && active {
 				var err error
-				definitions, err = initialCatalog(exec.Message)
+				delta, err = parseDelta(exec.Message)
 				if err != nil {
 					yield(nil, a2a.ErrInvalidParams)
 					return
 				}
 			}
-			e.server.mu.Lock()
-			scope = e.server.tasks[key]
-			if scope == nil {
-				scope = &taskScope{catalog: definitions, calls: make(map[string]*callState), changed: make(chan struct{})}
-				e.server.tasks[key] = scope
+			if scope == nil && exec.StoredTask == nil && exec.Message.TaskID == "" {
+				e.server.mu.Lock()
+				scope = e.server.tasks[key]
+				if scope == nil {
+					scope = &taskScope{calls: make(map[string]*callState), changed: make(chan struct{})}
+					e.server.tasks[key] = scope
+				}
+				e.server.mu.Unlock()
 			}
-			e.server.mu.Unlock()
+			if scope != nil {
+				scope.apply(exec.Message.ID, delta)
+			}
 		}
-		session := &Session{server: e.server, scope: scope, info: exec.TaskInfo(), emit: yield, stopped: make(chan struct{})}
+		session := &Session{inactive: !active, server: e.server, scope: scope, info: exec.TaskInfo(), emit: yield, stopped: make(chan struct{})}
 		defer func() {
 			session.mu.Lock()
 			session.stop()
@@ -330,24 +338,68 @@ func (t *taskScope) waitBlocking(ctx context.Context) bool {
 	}
 }
 
-func (s *Session) Definitions() []Definition {
-	if s == nil || s.scope == nil {
-		return nil
+// apply publishes one validated message as a single copy-on-write change.
+func (t *taskScope) apply(id string, delta catalog) {
+	if len(delta.tools)+len(delta.deleted) == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.finishing || t.applied[id] {
+		return
+	}
+	if t.applied == nil {
+		t.applied = make(map[string]bool)
+	}
+	t.applied[id] = true
+	next := catalog{tools: make(map[string]registered)}
+	for _, name := range t.catalog.names {
+		if !delta.deleted[name] {
+			next.names = append(next.names, name)
+			next.tools[name] = t.catalog.tools[name]
+		}
+	}
+	for _, name := range delta.names {
+		if _, exists := next.tools[name]; !exists {
+			next.names = append(next.names, name)
+		}
+		tool := delta.tools[name]
+		tool.definition.DefinitionMessageID = id
+		next.tools[name] = tool
+	}
+	t.catalog = next
+}
+
+// Snapshot pins definitions while using the session's live event sink.
+type Snapshot struct {
+	session *Session
+	catalog catalog
+}
+
+func (s *Session) Tools() Snapshot {
+	if s == nil || s.scope == nil || s.inactive {
+		return Snapshot{}
 	}
 	s.scope.mu.Lock()
 	defer s.scope.mu.Unlock()
 	if s.scope.closed {
-		return nil
+		return Snapshot{}
 	}
-	return s.scope.catalog.definitions()
+	return Snapshot{s, s.scope.catalog}
 }
 
+func (s *Session) Definitions() []Definition    { return s.Tools().Definitions() }
+func (snap Snapshot) Definitions() []Definition { return snap.catalog.definitions() }
 func (s *Session) Invoke(ctx context.Context, name string, args json.RawMessage) (Result, error) {
+	return s.Tools().Invoke(ctx, name, args)
+}
+func (snap Snapshot) Invoke(ctx context.Context, name string, args json.RawMessage) (Result, error) {
+	s := snap.session
 	if s == nil || s.scope == nil {
 		return failed("Client tool is not registered."), nil
 	}
 	t := s.scope
-	tool, exists := t.catalog.tools[name]
+	tool, exists := snap.catalog.tools[name]
 	if !exists {
 		return failed("Client tool is not registered."), nil
 	}
@@ -390,7 +442,7 @@ func (s *Session) Invoke(ctx context.Context, name string, args json.RawMessage)
 	}
 	t.mu.Unlock()
 	message := a2a.NewMessageForTask(a2a.MessageRoleAgent, taskInfo{s.info}, a2a.NewDataPart(invocation{
-		Type: "client_tool_call", Name: name, CallID: id, Arguments: bytes.Clone(args),
+		Type: "client_tool_call", DefinitionMessageID: d.DefinitionMessageID, Name: name, CallID: id, Arguments: bytes.Clone(args),
 	}))
 	message.Extensions = []string{URI}
 	continued := s.emit(a2a.NewStatusUpdateEvent(taskInfo{s.info}, a2a.TaskStateWorking, message), nil)
@@ -446,8 +498,9 @@ func (t taskInfo) TaskInfo() a2a.TaskInfo { return t.info }
 func init() { gob.Register(invocation{}) }
 
 type invocation struct {
-	Type      string          `json:"type"`
-	Name      string          `json:"name"`
-	CallID    string          `json:"callId"`
-	Arguments json.RawMessage `json:"arguments"`
+	DefinitionMessageID string          `json:"definitionMessageId"`
+	Type                string          `json:"type"`
+	Name                string          `json:"name"`
+	CallID              string          `json:"callId"`
+	Arguments           json.RawMessage `json:"arguments"`
 }

@@ -19,7 +19,7 @@ Advertise `EXTENSION_URI` on a streaming JSON-RPC interface. Create one adapter 
 
 Mount a bounded JSON parser and `tools.middleware({ userBuilder })` at the JSON-RPC route, before the official `jsonRpcHandler`. Supply the same authentication function and custom context builder to both handlers. The middleware handles only `ClientTools.SubmitResult` requests.
 
-In the official request handler, call `admit` synchronously before returning the stream. This selects the extension and validates the initial catalog before opening SSE.
+In the official request handler, call `admit` synchronously before returning the stream. This selects the extension and validates each delta before opening SSE.
 
 ```ts
 class RequestHandler extends DefaultRequestHandler {
@@ -33,7 +33,9 @@ class RequestHandler extends DefaultRequestHandler {
 In the executor, publish the initial Task and call `await tools.register(requestContext)` to bind the execution context. This returns the authorized scope for closing the task. Use `tools.definitions(requestContext)` to read the catalog and invoke a named tool on the supplied event bus.
 
 ```ts
-const receipt = await tools.invoke(requestContext, eventBus, "timer", { value: 7 });
+const view = tools.snapshot(requestContext);
+// view.definitions includes definitionMessageId for each entry.
+const receipt = await view.invoke(eventBus, "timer", { value: 7 });
 if (receipt.status === "pending") {
   const snapshot = await tools.awaitToolCalls(
     requestContext,
@@ -44,7 +46,7 @@ if (receipt.status === "pending") {
 }
 ```
 
-Await blocking invocations before publishing a successful terminal status. On task termination, call `tools.closeTask(scope, requestContext.taskId)` to release waits and discard task state. The host is responsible for terminal and cancellation paths. An interrupted execution may resume with the original catalog. State lives in the adapter process. Route a task's stream and callbacks to the same instance.
+Await blocking invocations before publishing a successful terminal status. On task termination, call `tools.closeTask(scope, requestContext.taskId)` to release waits and discard task state. The host is responsible for terminal and cancellation paths. A follow-up applies its delta when register binds the accepted request. State lives in the adapter process. Route a task's stream and callbacks to the same instance.
 
 The default tool deadline is 30 seconds. Configure `deadlinePolicy.defaultMs` and `deadlinePolicy.maximumMs` to set the fallback and cap. A signal interrupts only the wait to which it is passed.
 
@@ -75,6 +77,6 @@ for await (const event of local.sendMessageStream(a2aClient, request, tools)) {
 
 Omitting `allow` grants permission for calls that match the registered definition. A local handler may throw `ToolExecutionError` with an explicit code and message. Other handler exceptions use a generic failure message. The client retries an ambiguous callback acknowledgement with the same recorded outcome, up to four attempts. The client reports delivery rejection and failures of fire-and-forget tools through `onError`.
 
-For an application that already consumes A2A events, use `prepare` to build the message and get a session with `handleEvent` and `stop`. Pass the prepared message to the official client with `withA2AExtensions(EXTENSION_URI)`. Feed decoded events to the session and call `stop()` when done. A new task's initiating stream executes tools by default. Set `execute: false` for a read-only subscriber and choose an application policy before enabling execution on any other stream.
+For an application that already consumes A2A events, use `prepare` to build the message and get a session with `handleEvent` and `stop`. Pass the prepared message to the official client with `withA2AExtensions(EXTENSION_URI)`. Feed decoded events to the session and call `stop()` when done. Initiating and follow-up sends execute tools by default. Set `execute: false` for a read-only subscriber. Reuse the adapter to keep older handlers available. Pass `[]` to resume unchanged or pass `[replacement, { name: "toast", deleted: true }]` as the tools argument to sendMessageStream. Each call uses the source definition even after a change.
 
 See the [runnable example](../../examples/typescript/README.md) for both sides.

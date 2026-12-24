@@ -4,7 +4,7 @@
 
 A browser can start a timer while an agent continues working. When the timer expires, the browser reports the elapsed time. The agent can use that value later without asking the user for another message. A toast uses the same invocation format and needs no return trip.
 
-This specification is for a client implementing Client Tools over A2A. You need three exchanges: offer local tools when creating a task, recognize calls in WORKING updates, and submit outcomes when required. All examples use the same timer unless marked as alternatives.
+This specification is for a client implementing Client Tools over A2A. You need three exchanges: offer local tools when creating or continuing a task, recognize calls in WORKING updates, and submit outcomes when required. All examples use the same timer unless marked as alternatives.
 
 This is an independent proposal maintained outside the A2A project. The key words MUST, MUST NOT, SHOULD and MAY have the meanings defined by [BCP 14](https://www.rfc-editor.org/rfc/rfc8174). The [A2A specification](https://a2a-protocol.org/latest/specification/) governs the enclosing messages and transport. All extension fields and the callback method below are proposed here.
 
@@ -21,7 +21,7 @@ Each definition declares two optional booleans. Both default independently to tr
 
 `returnsResult` determines whether a successful reply carries a value. `blocking` requests synchronous completion of this invocation. A nonblocking invocation permits the caller to continue after dispatch. Dispatch alone does not establish execution. Neither flag determines how other calls are scheduled.
 
-A callback is required if either flag is true. Failure replaces the successful callback in any of these three cases. With both flags false the client MUST NOT send a callback, even on failure.
+For a recognized, available definition a callback is required if either flag is true. See section 3 for unavailable versions. Failure replaces the successful callback in any of these three cases. With both flags false the client MUST NOT send a callback, even on failure.
 
 The server MUST NOT enter TASK_STATE_INPUT_REQUIRED solely to invoke a tool or wait for a callback. A separate need for user input still follows core A2A rules.
 
@@ -44,7 +44,7 @@ Agent Card excerpt for a server supporting all four combinations on its JSON-RPC
 }
 ```
 
-Use [A2A extension activation](https://a2a-protocol.org/latest/topics/extensions/) for the initial request and each callback. Both use the same JSON-RPC endpoint and these headers:
+Use [A2A extension activation](https://a2a-protocol.org/latest/topics/extensions/) on each streaming request using Client Tools and on each callback. Use the same JSON-RPC endpoint and these headers:
 
 ```http
 A2A-Version: 1.0
@@ -52,7 +52,7 @@ A2A-Extensions: https://mashiike.github.io/experimental-ext-client-tools/v1
 Content-Type: application/json
 ```
 
-To offer tools, list the extension URI in message.extensions and supply the tools array under that URI in message.metadata on the message that creates the task.
+To offer tools, list the extension URI in message.extensions and supply the tools array under that URI in message.metadata on the initiating or follow-up message.
 
 ```json
 {
@@ -87,13 +87,38 @@ To offer tools, list the extension URI in message.extensions and supply the tool
 }
 ```
 
-Names MUST be unique within a single tools array. Each tool requires a case-sensitive, nonempty string name, a string description, and an inputSchema for object arguments. Optional timeoutMs is a positive integer in milliseconds. It suggests how long the server should allow for a callback. The server MAY cap this value and uses its own default when omitted. Ignore it when both flags are false. Schemas use [JSON Schema 2020-12](https://json-schema.org/draft/2020-12). Implementations MUST reject external schema references and MUST NOT fetch them.
+Names MUST be unique within a single tools array. Each full definition requires a case-sensitive, nonempty string name, a string description, and an inputSchema for object arguments. Optional timeoutMs is a positive integer in milliseconds. It suggests how long the server should allow for a callback. The server MAY cap this value and uses its own default when omitted. Ignore it when both flags are false. Schemas use [JSON Schema 2020-12](https://json-schema.org/draft/2020-12). Implementations MUST reject external schema references and MUST NOT fetch them.
 
 ### Task scope
 
-The initial catalog is fixed for the lifetime of the task. Missing tools or an empty array creates an empty catalog. Reject an invalid initial catalog with JSON-RPC Invalid params (-32602). The server MUST create a task before invoking tools.
+A task starts with an empty tool set. Each accepted message using this extension can carry a delta. A request without activation, an omitted `tools` field or an empty array leaves the set unchanged. The server MUST create a task before invoking tools.
 
-Clients SHOULD omit `tools` for an existing task. Servers MUST ignore that field on subsequent messages without validating or comparing its contents. This rule applies only to the extension field. Message acceptance and processing remain governed by A2A.
+For example, the value under the extension URI in a follow-up message can replace the timer and remove a toast while leaving other tools unchanged.
+
+```json
+{
+  "tools": [
+    {
+      "name": "start_timer",
+      "description": "Start a short timer",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "seconds": { "type": "integer" } },
+        "required": ["seconds"]
+      },
+      "blocking": false,
+      "timeoutMs": 60000
+    },
+    { "name": "toast", "deleted": true }
+  ]
+}
+```
+
+- A full definition adds or completely replaces that name. Omitted options take their defaults. Unmentioned tools retain their definitions and source IDs.
+- A deletion contains exactly a nonempty `name` and `deleted: true`. Deleting an absent name has no effect. A name MUST occur at most once per delta across both forms.
+- Reject an invalid delta with Invalid params (-32602). Apply the entire valid delta atomically when the host accepts the message for the task. Rejected messages change nothing. The host decides which follow-ups to accept, including while WORKING.
+- Apply concurrent changes in the server's acceptance order. Apply a given task and message ID at most once, including after intervening changes. Use a fresh message ID for new content. This rule concerns only the delta. A2A governs processing of the enclosing message.
+- A replacement or deletion affects subsequent selections. A call selected earlier may still arrive using the earlier definition. Existing calls retain their original callback requirements and deadlines.
 
 Discard the catalog at task termination. Each new task starts independently, even in the same context.
 
@@ -108,7 +133,7 @@ The first event establishes the task. The second requests the timer. Both carry 
 ```text
 data: {"jsonrpc":"2.0","id":"request-1","result":{"task":{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING"}}}}
 
-data: {"jsonrpc":"2.0","id":"request-1","result":{"statusUpdate":{"taskId":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING","message":{"messageId":"m2","taskId":"t1","contextId":"c1","role":"ROLE_AGENT","extensions":["https://mashiike.github.io/experimental-ext-client-tools/v1"],"parts":[{"data":{"type":"client_tool_call","callId":"call-1","name":"start_timer","arguments":{"seconds":3}}}]}}}}}
+data: {"jsonrpc":"2.0","id":"request-1","result":{"statusUpdate":{"taskId":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING","message":{"messageId":"m2","taskId":"t1","contextId":"c1","role":"ROLE_AGENT","extensions":["https://mashiike.github.io/experimental-ext-client-tools/v1"],"parts":[{"data":{"type":"client_tool_call","definitionMessageId":"m1","callId":"call-1","name":"start_timer","arguments":{"seconds":3}}}]}}}}}
 
 ```
 
@@ -117,7 +142,7 @@ data: {"jsonrpc":"2.0","id":"request-1","result":{"statusUpdate":{"taskId":"t1",
 1. Match the JSON-RPC id to the streaming request. Handle an error envelope as an RPC failure. Save result.task.id and contextId from the initial task.
 2. Inspect result.statusUpdate.status.message on WORKING updates for that task and context. Ordinary text, artifacts and unrelated progress go to the normal A2A handler.
 3. Require ROLE_AGENT, matching identifiers, the exact extension URI in message.extensions and a single part with `data.type == "client_tool_call"`. Never execute instructions parsed from text.
-4. Read callId, name and arguments from that part’s data. The application decides which clients should act. A client selected to execute the call checks the registered definition and local permissions.
+4. Read definitionMessageId, callId, name and arguments from that part’s data. The application decides which clients should act. A client selected to execute the call checks the registered definition and local permissions.
 5. Use the flags in that definition to decide whether to reply. If execution fails or permission is denied, report failure when a callback is due.
 
 ### Decoded invocation
@@ -140,6 +165,7 @@ The server emits a TaskStatusUpdateEvent in TASK_STATE_WORKING. The following is
         "parts": [{
           "data": {
             "type": "client_tool_call",
+            "definitionMessageId": "m1",
             "callId": "call-1",
             "name": "start_timer",
             "arguments": {"seconds": 3}
@@ -152,6 +178,8 @@ The server emits a TaskStatusUpdateEvent in TASK_STATE_WORKING. The following is
 ```
 
 Each invocation requires exactly one data part with the type shown above, a nonempty opaque string callId unique within the task, the registered name and an arguments object matching inputSchema.
+
+Each call MUST carry `definitionMessageId`, the messageId of the client message that supplied this particular tool. Resolve by task, definitionMessageId and name. In this example m1 supplied the definition and m2 announces the call. Never substitute a newer same-name handler for an unknown definition. If a version is unavailable the client may ignore the call or report failure when the original contract expects a callback. An unanswered call that expects a callback can time out. The result RPC still uses taskId and callId alone.
 
 A notification can reach multiple subscribers. Receiving it does not grant execution or submission rights. Applications decide how to handle duplicate deliveries, disconnections and replay. The extension makes no delivery or exactly-once execution guarantee.
 
@@ -236,7 +264,7 @@ Clients validate arguments against the local definition and enforce local permis
 
 ## 7. Interoperability checks
 
-- A task created with A and B retains both original definitions even if a later message supplies a different B and a new C.
+- After A and B from m1, an accepted replacement B and addition C from m2 leave A sourced from m1. Replaying m1 does not roll back B.
 
 - A toast generates one streamed invocation and zero callback requests.
 - A timer permits another tool call before the timer result arrives.
@@ -246,3 +274,4 @@ Clients validate arguments against the local definition and enforce local permis
 - Two different replies to one call cannot produce two outcomes.
 - An unauthorized submission leaves the call open for an authorized reply.
 - A reply after expiry cannot reopen the call.
+

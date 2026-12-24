@@ -22,12 +22,13 @@ func Extension() *a2a.AgentExtension {
 
 // Definition is the tool offered on the wire. Nil flags default to true.
 type Definition struct {
-	Name          string          `json:"name"`
-	Description   string          `json:"description"`
-	InputSchema   json.RawMessage `json:"inputSchema"`
-	TimeoutMS     *int64          `json:"timeoutMs,omitempty"`
-	ReturnsResult *bool           `json:"returnsResult,omitempty"`
-	Blocking      *bool           `json:"blocking,omitempty"`
+	DefinitionMessageID string          `json:"-"`
+	Name                string          `json:"name"`
+	Description         string          `json:"description"`
+	InputSchema         json.RawMessage `json:"inputSchema"`
+	TimeoutMS           *int64          `json:"timeoutMs,omitempty"`
+	ReturnsResult       *bool           `json:"returnsResult,omitempty"`
+	Blocking            *bool           `json:"blocking,omitempty"`
 }
 
 func (d Definition) returnsResult() bool { return d.ReturnsResult == nil || *d.ReturnsResult }
@@ -132,8 +133,9 @@ func (r registered) validArguments(raw json.RawMessage) bool {
 }
 
 type catalog struct {
-	names []string
-	tools map[string]registered
+	deleted map[string]bool
+	names   []string
+	tools   map[string]registered
 }
 
 func compileCatalog(definitions []Definition) (catalog, error) {
@@ -160,7 +162,7 @@ func (c catalog) definitions() []Definition {
 	return definitions
 }
 
-func initialCatalog(message *a2a.Message) (catalog, error) {
+func parseDelta(message *a2a.Message) (catalog, error) {
 	if message == nil || !slices.Contains(message.Extensions, URI) {
 		return catalog{}, nil
 	}
@@ -185,11 +187,28 @@ func initialCatalog(message *a2a.Message) (catalog, error) {
 		return catalog{}, errors.New("tools must be an array")
 	}
 	definitions := make([]Definition, 0, len(members))
+	removed := make(map[string]bool)
+	seen := map[string]bool{}
+	if len(members) > 0 && message.ID == "" {
+		return catalog{}, errors.New("missing message ID")
+	}
 	for _, member := range members {
 		var fields map[string]json.RawMessage
 		var d Definition
 		if err := json.Unmarshal(member, &fields); err != nil {
 			return catalog{}, err
+		}
+		var key string
+		if json.Unmarshal(fields["name"], &key) != nil || key == "" || seen[key] {
+			return catalog{}, errors.New("invalid or duplicate name")
+		}
+		seen[key] = true
+		if marker, ok := fields["deleted"]; ok {
+			if string(marker) != "true" || len(fields) != 2 {
+				return catalog{}, errors.New("invalid deletion")
+			}
+			removed[key] = true
+			continue
 		}
 		for _, name := range []string{"name", "description", "inputSchema"} {
 			if len(fields[name]) == 0 || bytes.Equal(fields[name], []byte("null")) {
@@ -204,9 +223,12 @@ func initialCatalog(message *a2a.Message) (catalog, error) {
 		if err := json.Unmarshal(member, &d); err != nil {
 			return catalog{}, err
 		}
+		d.DefinitionMessageID = message.ID
 		definitions = append(definitions, d)
 	}
-	return compileCatalog(definitions)
+	c, err := compileCatalog(definitions)
+	c.deleted = removed
+	return c, err
 }
 
 // Result reports the state of one invocation. A nil Value is absent and a

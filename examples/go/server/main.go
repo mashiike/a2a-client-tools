@@ -39,10 +39,23 @@ func main() {
 
 func execute(ctx context.Context, exec *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
 	return func(yield func(a2a.Event, error) bool) {
-		if exec.StoredTask == nil && !yield(a2a.NewSubmittedTask(exec, exec.Message), nil) {
+		task := exec.StoredTask
+		if task == nil {
+			task = a2a.NewSubmittedTask(exec, exec.Message)
+		} else {
+			resumed := *task
+			resumed.Status = a2a.TaskStatus{State: a2a.TaskStateWorking}
+			task = &resumed
+		}
+		if !yield(task, nil) {
 			return
 		}
 		session := clienttools.FromContext(ctx)
+		tools := session.Tools()
+		if exec.StoredTask == nil && exec.Message.Metadata["demoUpdate"] == true {
+			yield(a2a.NewStatusUpdateEvent(exec, a2a.TaskStateInputRequired, a2a.NewMessageForTask(a2a.MessageRoleAgent, exec, a2a.NewTextPart("Please confirm the updated tools."))), nil)
+			return
+		}
 		args := json.RawMessage(`{"value":7}`)
 		fail := func(name string) {
 			msg := a2a.NewMessageForTask(a2a.MessageRoleAgent, exec, a2a.NewTextPart(fmt.Sprintf("%s failed", name)))
@@ -52,7 +65,13 @@ func execute(ctx context.Context, exec *a2asrv.ExecutorContext) iter.Seq2[a2a.Ev
 			a2a.NewMessageForTask(a2a.MessageRoleAgent, exec, a2a.NewTextPart("Running local tools."))), nil) {
 			return
 		}
-		timer, err := session.Invoke(ctx, "timer", args)
+		for _, d := range tools.Definitions() {
+			if d.Name == "obsolete" {
+				fail("deletion")
+				return
+			}
+		}
+		timer, err := tools.Invoke(ctx, "timer", args)
 		if err != nil {
 			return
 		}
@@ -65,7 +84,7 @@ func execute(ctx context.Context, exec *a2asrv.ExecutorContext) iter.Seq2[a2a.Ev
 			{"animation", "completed", ""},
 			{"size", "completed", "7"},
 		} {
-			result, err := session.Invoke(ctx, test.name, args)
+			result, err := tools.Invoke(ctx, test.name, args)
 			if err != nil {
 				return
 			}

@@ -147,7 +147,7 @@ func TestWaitCancellationAndTaskClose(t *testing.T) {
 	})
 }
 
-func TestTaskCatalogDoesNotChangeOnFollowUp(t *testing.T) {
+func TestTaskCatalogSurvivesInactiveFollowUp(t *testing.T) {
 	for _, defs := range [][]Definition{nil, {probe()}} {
 		server := New()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -187,12 +187,12 @@ func TestTaskCatalogDoesNotChangeOnFollowUp(t *testing.T) {
 		followUp.Message = a2a.NewMessageForTask(a2a.MessageRoleUser, exec)
 		followUp.Message.Extensions = []string{URI}
 		followUp.Message.Metadata = map[string]any{URI: map[string]any{"tools": "invalid"}}
-		for _, err := range executor.Execute(ctx, &followUp) {
+		for _, err := range executor.Execute(context.Background(), &followUp) {
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
-		if len(names) != len(defs) || len(defs) > 0 && names[0] != defs[0].Name {
+		if len(names) != 0 || len(server.task(taskKey{id: exec.TaskID}).catalog.names) != len(defs) {
 			t.Fatalf("changed catalog: %v", names)
 		}
 		cancel()
@@ -255,7 +255,7 @@ func TestHTTPRetryReplayAndTenant(t *testing.T) {
 			call := session.scope.calls[dispatched.CallID]
 			session.scope.mu.Unlock()
 			replay := a2a.NewMessageForTask(a2a.MessageRoleAgent, exec, a2a.NewDataPart(invocation{
-				Type: "client_tool_call", CallID: dispatched.CallID, Name: "probe", Arguments: args,
+				Type: "client_tool_call", DefinitionMessageID: exec.Message.ID, CallID: dispatched.CallID, Name: "probe", Arguments: args,
 			}))
 			replay.Extensions = []string{URI}
 			yield(a2a.NewStatusUpdateEvent(exec, a2a.TaskStateWorking, replay), nil)
@@ -339,8 +339,8 @@ func TestCatalogRejectsInvalidSchemaAndFlags(t *testing.T) {
 		`[{"name":"x","description":"","inputSchema":{"$defs":{"unused":{"$ref":"https://example.invalid/schema"}}}}]`,
 		`[{"name":"x","description":"","inputSchema":{}},{"name":"x","description":"","inputSchema":{}}]`,
 	} {
-		message := &a2a.Message{Extensions: []string{URI}, Metadata: map[string]any{URI: map[string]any{"tools": json.RawMessage(tools)}}}
-		if _, err := initialCatalog(message); err == nil {
+		message := &a2a.Message{ID: "valid-id", Extensions: []string{URI}, Metadata: map[string]any{URI: map[string]any{"tools": json.RawMessage(tools)}}}
+		if _, err := parseDelta(message); err == nil {
 			t.Fatalf("accepted invalid catalog: %s", tools)
 		}
 	}
@@ -419,4 +419,83 @@ func TestDeadlineRejectsLateCallback(t *testing.T) {
 			t.Fatal("late callback succeeded")
 		}
 	})
+}
+
+func TestSnapshotsAndRetries(t *testing.T) {
+	withSession(t, nil, func(s *Session) {
+		apply := func(id string, entries ...any) error {
+			delta, err := parseDelta(&a2a.Message{ID: id, Extensions: []string{URI}, Metadata: map[string]any{URI: map[string]any{"tools": entries}}})
+			if err == nil {
+				s.scope.apply(id, delta)
+			}
+			return err
+		}
+		var ids []string
+		s.emit = func(event a2a.Event, _ error) bool {
+			wire := event.(*a2a.TaskStatusUpdateEvent).Status.Message.Parts[0].Data().(invocation)
+			ids = append(ids, wire.DefinitionMessageID)
+			return true
+		}
+		run := func(view Snapshot, status string) Result {
+			result, err := view.Invoke(t.Context(), "probe", args)
+			if err != nil || result.Status != status {
+				t.Fatalf("%v, %v", result, err)
+			}
+			return result
+		}
+		if err := apply("m1", probe()); err != nil {
+			t.Fatal(err)
+		}
+		first := s.Tools()
+		pending := run(first, "pending")
+		changed, added := probe(), probe()
+		changed.ReturnsResult = boolPtr(false)
+		added.Name = "added"
+		if err := apply("m2", changed, added); err != nil {
+			t.Fatal(err)
+		}
+		run(s.Tools(), "dispatched")
+		remove := map[string]any{"name": "probe", "deleted": true}
+		if apply("bad", remove, probe()) == nil || apply("bad", remove, map[string]string{"name": "invalid"}) == nil || len(s.Definitions()) != 2 {
+			t.Fatal("non-atomic validation")
+		}
+		if err := apply("m3", remove); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply("m2", changed, added); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply("m1", probe()); err != nil {
+			t.Fatal(err)
+		}
+		if defs := s.Definitions(); len(defs) != 1 || defs[0].Name != "added" || defs[0].DefinitionMessageID != "m2" {
+			t.Fatal(defs)
+		}
+		run(first, "pending")
+		if !slices.Equal(ids, []string{"m1", "m2", "m1"}) {
+			t.Fatal(ids)
+		}
+		if err := s.scope.submit(submission{CallID: pending.CallID, Status: "completed", Result: json.RawMessage("7")}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestConcurrentDeltasPublishWholeSnapshots(t *testing.T) {
+ withSession(t,nil,func(s *Session){
+ var workers sync.WaitGroup
+ for i:=range 16 {
+  a,b:=probe(),probe()
+  a.Name=fmt.Sprintf("a%d",i)
+  b.Name=fmt.Sprintf("b%d",i)
+  delta,err:=compileCatalog([]Definition{a,b})
+  if err!=nil {t.Fatal(err)}
+  workers.Go(func(){
+   s.scope.apply(a.Name,delta)
+   if len(s.Tools().Definitions())%2!=0 {t.Error("partial publication")}
+  })
+ }
+ workers.Wait()
+ if len(s.Definitions())!=32 {t.Fatal("lost update")}
+ })
 }

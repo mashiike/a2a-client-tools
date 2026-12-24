@@ -45,11 +45,31 @@ const localTools = [
   localTool("size", "Return the size.", {}, value => value)
 ];
 
-let lastState;
-for await (const { payload } of tools.sendMessageStream(client, request, localTools, { signal: AbortSignal.timeout(10000) })) {
-  if (payload?.$case === "task" || payload?.$case === "statusUpdate") {
-    lastState = payload.value.status?.state;
+async function send(request, delta) {
+  let task, state;
+  for await (const { payload } of tools.sendMessageStream(client, request, delta, { signal: AbortSignal.timeout(10000) })) {
+    if (payload?.$case === "task") task = payload.value;
+    if (payload?.$case === "task" || payload?.$case === "statusUpdate") state = payload.value.status?.state;
   }
+  return { task, state };
+}
+
+let lastState;
+if (process.argv.includes("--update")) {
+  request.message.metadata = { demoUpdate: true };
+  const initial = await send(request, [
+    localTools[0], localTools[2],
+    localTool("timer", "Previous timer.", {}, () => assert.fail("unexpected old timer")),
+    localTool("obsolete", "Remove me.", {}, () => assert.fail("unexpected obsolete call"))
+  ]);
+  assert.equal(initial.state, TaskState.TASK_STATE_INPUT_REQUIRED);
+  const followUp = SendMessageRequest.fromJSON({ message: {
+    messageId: randomUUID(), taskId: initial.task.id, contextId: initial.task.contextId,
+    role: "ROLE_USER", parts: [{ text: "Confirmed." }]
+  } });
+  lastState = (await send(followUp, [localTools[1], localTools[3], { name: "obsolete", deleted: true }])).state;
+} else {
+  lastState = (await send(request, localTools)).state;
 }
 assert.equal(lastState, TaskState.TASK_STATE_COMPLETED);
 assert.deepEqual(calls.sort(), ["animation", "size", "timer", "toast"]);

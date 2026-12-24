@@ -33,22 +33,28 @@ function status(bus, taskId, contextId, state, text) {
 const executor = {
   async execute(context, bus) {
     const { taskId, contextId } = context;
-    bus.publish(AgentEvent.task(context.task ?? Task.fromJSON({
+    bus.publish(AgentEvent.task(Task.fromJSON({
       id: taskId, contextId, status: { state: TaskState.TASK_STATE_WORKING }
     })));
     const scope = await tools.register(context);
     if (!scope) throw new Error("Task access denied.");
+    const snapshot = tools.snapshot(context);
+    if (!context.task && context.userMessage.metadata?.demoUpdate) {
+      status(bus, taskId, contextId, TaskState.TASK_STATE_INPUT_REQUIRED, "Please confirm the updated tools.");
+      return;
+    }
     const run = { scope, contextId };
     scopes.set(taskId, run);
     let terminal = TaskState.TASK_STATE_COMPLETED;
     try {
       status(bus, taskId, contextId, TaskState.TASK_STATE_WORKING, "Calling client tools.");
+      assert.ok(!snapshot.definitions.some(t => t.name === "obsolete"));
       const args = { value: 7 };
-      const timer = await tools.invoke(context, bus, "timer", args);
+      const timer = await snapshot.invoke(bus, "timer", args);
       assert.equal(timer.status, "pending");
-      assert.deepEqual(await tools.invoke(context, bus, "toast", args), { status: "dispatched" });
-      assert.deepEqual(await tools.invoke(context, bus, "animation", args), { status: "completed" });
-      assert.deepEqual(await tools.invoke(context, bus, "size", args), { status: "completed", result: 7 });
+      assert.deepEqual(await snapshot.invoke(bus, "toast", args), { status: "dispatched" });
+      assert.deepEqual(await snapshot.invoke(bus, "animation", args), { status: "completed" });
+      assert.deepEqual(await snapshot.invoke(bus, "size", args), { status: "completed", result: 7 });
       assert.deepEqual(await tools.awaitToolCalls(context, { call_ids: [timer.call_id] }), {
         results: [{ call_id: timer.call_id, status: "completed", result: 7 }]
       });
@@ -64,6 +70,11 @@ const executor = {
     }
   },
   async cancelTask(taskId, bus) {
+    const snapshot = tools.snapshot(context);
+    if (!context.task && context.userMessage.metadata?.demoUpdate) {
+      status(bus, taskId, contextId, TaskState.TASK_STATE_INPUT_REQUIRED, "Please confirm the updated tools.");
+      return;
+    }
     const run = scopes.get(taskId);
     if (!run) return;
     scopes.delete(taskId);

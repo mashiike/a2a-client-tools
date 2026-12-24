@@ -14,8 +14,9 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		log.Fatal("usage: client ENDPOINT")
+	update := len(os.Args) == 3 && os.Args[2] == "--update"
+	if !update && len(os.Args) != 2 {
+		log.Fatal("usage: client ENDPOINT [--update]")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -54,7 +55,16 @@ func main() {
 			},
 		})
 	}
-	client, err := clienttools.NewClient(ctx, a2a.NewAgentInterface(os.Args[1], a2a.TransportProtocolJSONRPC), tools, clienttools.ClientOptions{
+	initial := tools
+	if update {
+		initial = append([]clienttools.Tool(nil), tools[:3]...)
+		initial[1].Definition.Blocking = &truth
+		initial[1].Handle = func(context.Context, clienttools.Call) (json.RawMessage, error) {
+			return nil, fmt.Errorf("unexpected old timer")
+		}
+		initial = append(initial, clienttools.Tool{Definition: clienttools.Definition{Name: "obsolete", InputSchema: schema}, Handle: initial[1].Handle})
+	}
+	client, err := clienttools.NewClient(ctx, a2a.NewAgentInterface(os.Args[1], a2a.TransportProtocolJSONRPC), initial, clienttools.ClientOptions{
 		OnError: func(call clienttools.Call, err error) { log.Printf("%s: %v", call.Name, err) },
 	})
 	if err != nil {
@@ -63,16 +73,32 @@ func main() {
 	defer client.Close()
 	message := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("Run the four client tools."))
 	var state a2a.TaskState
-	for event, err := range client.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: message}) {
-		if err != nil {
-			log.Fatal(err)
+	if update {
+		message.Metadata = map[string]any{"demoUpdate": true}
+	}
+	stream := client.SendStreamingMessage(ctx, &a2a.SendMessageRequest{Message: message})
+	var task *a2a.Task
+	for {
+		for event, err := range stream {
+			if err != nil {
+				log.Fatal(err)
+			}
+			switch event := event.(type) {
+			case *a2a.Task:
+				task = event
+				state = event.Status.State
+			case *a2a.TaskStatusUpdateEvent:
+				state = event.Status.State
+			}
 		}
-		switch event := event.(type) {
-		case *a2a.Task:
-			state = event.Status.State
-		case *a2a.TaskStatusUpdateEvent:
-			state = event.Status.State
+		if !update || message.TaskID != "" {
+			break
 		}
+		if state != a2a.TaskStateInputRequired || task == nil {
+			log.Fatal("missing input request")
+		}
+		message = a2a.NewMessageForTask(a2a.MessageRoleUser, task, a2a.NewTextPart("Confirmed."))
+		stream = client.SendUpdate(ctx, &a2a.SendMessageRequest{Message: message}, clienttools.Update{Tools: []clienttools.Tool{tools[1], tools[3]}, Delete: []string{"obsolete"}})
 	}
 	if state != a2a.TaskStateCompleted {
 		log.Fatalf("task did not complete: %s", state)

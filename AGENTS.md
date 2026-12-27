@@ -24,3 +24,15 @@ Use `TASK_STATE_INPUT_REQUIRED` as a comparison. If the same question arises for
 - Identify the layer for each finding. Distinguish a core violation, an extension ambiguity, a common SDK behavior, a binding issue and a harness policy decision. Missing repetition of a core rule alone is not a protocol defect.
 - For a proposed wire change, give a concrete interoperability case. Avoid speculative fields and new mechanisms without a current use case.
 - Keep public examples consistent with the wire contract. Keep shared checks independent of API names. Check language-specific examples in the corresponding binding.
+
+## Resuming work on Client Tools
+
+Compare the current branch with main in mashiike/experimental-ext-client-tools. Check which files are tracked before relying on local probes, old chat summaries or prebuilt binaries. Start with README.md and docs/v1/index.md, then read sdk/specification.md and the relevant binding tests. Follow examples/README.md for reproducible commands.
+
+Client Tools lets a client offer local actions while an A2A task continues working. Check these v1 distinctions when reviewing changes:
+
+- Activation is per request. Definitions persist on the task. An accepted, activated follow-up can apply an atomic delta, including during WORKING if the host accepts it. Resuming without a delta preserves the catalog.
+- Keep the selected definitionMessageId for an in-flight call across replacement or deletion. Correlate its outcome by taskId and callId.
+- Use ClientTools.SubmitResults even for one outcome. Check rejected indices individually. Exercise all four combinations of blocking and returnsResult.
+
+Before publication, check Git history for secrets and private material, review which SDK notes will become visible, and verify the Pages build and extension URI. From a clean checkout run the Go race tests, rebuild both examples, run TypeScript tests and run node conformance/examples.mjs for all four pairs with initial and updated catalogs. Record the tested revision and any skipped checks. Keep visibility changes and releases separate from review.

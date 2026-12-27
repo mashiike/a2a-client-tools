@@ -48,6 +48,13 @@ jobs:
           npm --prefix examples/typescript ci
       - name: Exercise all four client and server pairings
         run: node conformance/examples.mjs
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Verify discovery, activation and Python interoperability
+        run: |
+          python -m pip install -r conformance/python/requirements.txt
+          python conformance/python/run.py
       - name: Check dependency files for drift
         run: git diff --exit-code -- sdk examples
 

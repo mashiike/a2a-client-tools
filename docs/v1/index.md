@@ -87,7 +87,7 @@ To offer tools, list the extension URI in message.extensions and supply the tool
 }
 ```
 
-Names MUST be unique within a single tools array. Each full definition requires a case-sensitive, nonempty string name, a string description, and an inputSchema for object arguments. Optional timeoutMs is a positive integer in milliseconds. It suggests how long the server should allow for a callback. The server MAY cap this value and uses its own default when omitted. Ignore it when both flags are false. Schemas use [JSON Schema 2020-12](https://json-schema.org/draft/2020-12). Implementations MUST reject external schema references and MUST NOT fetch them.
+Names MUST be unique within a single tools array. Each full definition requires a case-sensitive, nonempty string name, a string description, and an inputSchema for object arguments. Optional timeoutMs MUST be an integer from 1 through 2147483647 milliseconds, inclusive. This range fits signed 32-bit millisecond timers. Reject values outside the range as an invalid delta. It suggests how long the server should allow for a callback. The server MAY cap this value and uses its own default when omitted. Ignore it when both flags are false. Schemas use [JSON Schema 2020-12](https://json-schema.org/draft/2020-12). Implementations MUST reject external schema references and MUST NOT fetch them.
 
 ### Task scope
 

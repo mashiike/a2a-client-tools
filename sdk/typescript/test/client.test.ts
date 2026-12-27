@@ -150,3 +150,27 @@ test("a resumed stream resolves both old and new handlers and ignores unknown or
   assert.equal(errors.length, 1);
   next.stop();
 });
+
+test("mixed parts dispatch independently and replay is deduplicated per call", () => {
+  const seen: string[] = [];
+  const client = createClientToolsClient({ endpoint: "https://example.invalid" });
+  const session = client.prepare(message, [{
+    definition: { ...definition, returnsResult: false },
+    handle: call => seen.push(call.callId)
+  }]);
+  session.handleEvent(initial);
+  const event = structuredClone(invocation);
+  const payload = event.payload;
+  assert.ok(payload?.$case === "statusUpdate");
+  const parts = payload.value.status!.message!.parts;
+  const second = structuredClone(parts[0]!);
+  assert.ok(second.content?.$case === "data");
+  second.content.value.callId = "call-2";
+  parts.push(...Message.fromJSON({ parts: [
+    { text: "progress" }, { data: { type: "client_tool_call" } }, { data: { type: "other" } }
+  ] }).parts, second);
+  assert.deepEqual(session.handleParts(event).map(call => call.callId), ["call-1", "call-2"]);
+  session.handleEvent(event);
+  assert.deepEqual(seen, ["call-1", "call-2"]);
+  session.stop();
+});

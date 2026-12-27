@@ -17,7 +17,7 @@ Run every W case over actual HTTP JSON-RPC and SSE for each pair. Use separate p
 | TypeScript → Go | TG01 | TG02 | TG03 | TG04 |
 | TypeScript → TypeScript | TT01 | TT02 | TT03 | TT04 |
 
-These 16 cases are the baseline. W05–W12 also run in all four directions. Run S cases once per SDK. Report wire and local failures separately. Record pair, case, dependency versions, ordered redacted HTTP/SSE messages, handler counts, local outcomes and the failed assertion. A skipped case is unverified. Passing requires every applicable assertion. A runner watchdog expiry fails the case, never counts as a tool timeout.
+These 16 cases are the baseline. W05–W13 also run in all four directions. Run S cases once per SDK. Report wire and local failures separately. Record pair, case, dependency versions, ordered redacted HTTP/SSE messages, handler counts, local outcomes and the failed assertion. A skipped case is unverified. Passing requires every applicable assertion. A runner watchdog expiry fails the case, never counts as a tool timeout.
 
 ## Shared scenario
 
@@ -56,6 +56,9 @@ For W01/W02 release after observing the receipt. For W03/W04 verify the call is 
 | W10 | Offer A and B from m1. Replace B and add C from m2. Remove B from m3. Replay m2. Try a mixed valid/invalid delta. | A retains m1, C retains m2, B stays absent. Invalid params (-32602) changes nothing. Older selected calls identify their original source. |
 | W11 | Submit duplicate names in the initial catalog or an invalid initial schema. Separately submit a callback for W01. | Invalid params (-32602). No partial catalog change and no callback settlement. |
 | W12 | Use a selected interface with tenant t. Include ordinary progress before the call. | Both requests carry params.tenant t. Progress triggers no handler. Only the invocation runs. |
+| W13 | Combine timer, toast and animation with text and unrelated data in one WORKING message. Include different definition sources on resume. | All three calls run once. Timer and animation have independent POSTs. Toast has none. Other parts trigger no tools. |
+
+Run `node conformance/examples.mjs --multipart` after building the examples. The HTTP observer combines three real invocation updates into one message for the client. The example servers themselves send individual events.
 
 For W10 use a follow-up the host supports and compare against the same message without tools. Acceptance by the host is outside the test. A negative test may use a raw HTTP driver to bypass local validation.
 

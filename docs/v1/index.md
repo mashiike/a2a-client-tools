@@ -141,9 +141,10 @@ data: {"jsonrpc":"2.0","id":"request-1","result":{"statusUpdate":{"taskId":"t1",
 
 1. Match the JSON-RPC id to the streaming request. Handle an error envelope as an RPC failure. Save result.task.id and contextId from the initial task.
 2. Inspect result.statusUpdate.status.message on WORKING updates for that task and context. Ordinary text, artifacts and unrelated progress go to the normal A2A handler.
-3. Require ROLE_AGENT, matching identifiers, the exact extension URI in message.extensions and a single part with `data.type == "client_tool_call"`. Never execute instructions parsed from text.
-4. Read definitionMessageId, callId, name and arguments from that part’s data. The application decides which clients should act. A client selected to execute the call checks the registered definition and local permissions.
-5. Use the flags in that definition to decide whether to reply. If execution fails or permission is denied, report failure when a callback is due.
+3. Require ROLE_AGENT, message.taskId and message.contextId matching the enclosing update, and the exact extension URI in message.extensions.
+4. Inspect every Part independently. Each Part with `data.type == "client_tool_call"` represents one invocation. A message may contain multiple invocations alongside text and unrelated data. Never execute instructions parsed from text.
+5. For each invocation read definitionMessageId, callId, name and arguments from that part’s data. The application decides which clients should act. A client selected to execute the call checks the registered definition and local permissions.
+6. Use the flags in that definition to decide whether to reply. If execution fails or permission is denied, report failure when a callback is due.
 
 ### Decoded invocation
 
@@ -177,13 +178,29 @@ The server emits a TaskStatusUpdateEvent in TASK_STATE_WORKING. The following is
 }
 ```
 
-Each invocation requires exactly one data part with the type shown above, a nonempty opaque string callId unique within the task, the registered name and an arguments object matching inputSchema.
+Each invocation Part requires a nonempty opaque string callId unique within the task, the registered name and an arguments object matching inputSchema. Process valid calls even when another Part is unrelated or malformed. Grouping calls does not require simultaneous execution or ordered completion.
+
+For example, a single message can include these parts if the timer was offered in m1 and the toast in m3:
+
+```json
+{
+  "parts": [
+    {"text": "Starting two actions."},
+    {"data": {"type": "client_tool_call", "definitionMessageId": "m1", "callId": "call-2", "name": "start_timer", "arguments": {"seconds": 3}}},
+    {"data": {"type": "client_tool_call", "definitionMessageId": "m3", "callId": "call-3", "name": "toast", "arguments": {"text": "Timer started"}}}
+  ]
+}
+```
+
+If the toast has both flags false, only the timer needs a callback.
 
 Each call MUST carry `definitionMessageId`, the messageId of the client message that supplied this particular tool. Resolve by task, definitionMessageId and name. In this example m1 supplied the definition and m2 announces the call. Never substitute a newer same-name handler for an unknown definition. If a version is unavailable the client may ignore the call or report failure when the original contract expects a callback. An unanswered call that expects a callback can time out. The result RPC still uses taskId and callId alone.
 
 A notification can reach multiple subscribers. Receiving it does not grant execution or submission rights. Applications decide how to handle duplicate deliveries, disconnections and replay. The extension makes no delivery or exactly-once execution guarantee.
 
-## 4. SubmitClientToolResult
+## 4. ClientTools.SubmitResult
+
+Send one JSON-RPC request object per HTTP POST for each call requiring a callback, even when several calls arrived in one message. This extension does not require support for JSON-RPC batch arrays.
 
 For the timer above, copy t1 from statusUpdate.taskId and call-1 from the invocation data. Send a separate HTTP POST to the same endpoint as soon as the handler settles. Do not wait for the stream to close. The client does not send a new SendMessage or write into the SSE response.
 

@@ -482,20 +482,49 @@ func TestSnapshotsAndRetries(t *testing.T) {
 }
 
 func TestConcurrentDeltasPublishWholeSnapshots(t *testing.T) {
- withSession(t,nil,func(s *Session){
- var workers sync.WaitGroup
- for i:=range 16 {
-  a,b:=probe(),probe()
-  a.Name=fmt.Sprintf("a%d",i)
-  b.Name=fmt.Sprintf("b%d",i)
-  delta,err:=compileCatalog([]Definition{a,b})
-  if err!=nil {t.Fatal(err)}
-  workers.Go(func(){
-   s.scope.apply(a.Name,delta)
-   if len(s.Tools().Definitions())%2!=0 {t.Error("partial publication")}
-  })
- }
- workers.Wait()
- if len(s.Definitions())!=32 {t.Fatal("lost update")}
- })
+	withSession(t, nil, func(s *Session) {
+		var workers sync.WaitGroup
+		for i := range 16 {
+			a, b := probe(), probe()
+			a.Name = fmt.Sprintf("a%d", i)
+			b.Name = fmt.Sprintf("b%d", i)
+			delta, err := compileCatalog([]Definition{a, b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			workers.Go(func() {
+				s.scope.apply(a.Name, delta)
+				if len(s.Tools().Definitions())%2 != 0 {
+					t.Error("partial publication")
+				}
+			})
+		}
+		workers.Wait()
+		if len(s.Definitions()) != 32 {
+			t.Fatal("lost update")
+		}
+	})
+}
+
+func TestRecognizeMixedParts(t *testing.T) {
+	info := a2a.TaskInfo{TaskID: "t", ContextID: "c"}
+	task := taskInfo{info}
+	part := func(id string) *a2a.Part {
+		return a2a.NewDataPart(invocation{Type: "client_tool_call", CallID: id, DefinitionMessageID: "m" + id, Name: "probe", Arguments: args})
+	}
+	msg := a2a.NewMessageForTask(a2a.MessageRoleAgent, task, part("1"), a2a.NewTextPart("progress"), a2a.NewDataPart(map[string]any{"type": "client_tool_call"}), part("2"))
+	msg.Extensions = []string{URI}
+	event := a2a.NewStatusUpdateEvent(task, a2a.TaskStateWorking, msg)
+	got, only := recognize(event, info)
+	if only || len(got) != 2 || got[0].CallID != "1" || got[1].DefinitionMessageID != "m2" {
+		t.Fatal(got, only)
+	}
+	msg.Parts = a2a.ContentParts{part("1"), part("2")}
+	if got, only = recognize(event, info); !only || len(got) != 2 {
+		t.Fatal(got, only)
+	}
+	msg.Extensions = nil
+	if got, _ = recognize(event, info); len(got) != 0 {
+		t.Fatal(got)
+	}
 }

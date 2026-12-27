@@ -31,6 +31,7 @@ export interface PrepareOptions {
 
 export interface PreparedClientTools {
   message: Message;
+  handleParts: (event: StreamResponse) => ToolCall[];
   handleEvent: (event: StreamResponse) => ToolCall | undefined;
   stop: () => void;
 }
@@ -65,20 +66,25 @@ function callbackFailure(error: unknown): { code: string; message: string } {
   return { code: "TOOL_FAILED", message: "Client tool failed." };
 }
 
-function decodeCall(event: StreamResponse, task: { id: string; contextId: string }): ToolCall | undefined {
+function decodeCalls(event: StreamResponse, task: { id: string; contextId: string }): ToolCall[] {
   const payload = event.payload;
-  if (payload?.$case !== "statusUpdate") return;
+  if (payload?.$case !== "statusUpdate") return [];
   const { taskId, contextId, status } = payload.value;
-  if (taskId !== task.id || contextId !== task.contextId || status?.state !== TaskState.TASK_STATE_WORKING) return;
+  if (taskId !== task.id || contextId !== task.contextId || status?.state !== TaskState.TASK_STATE_WORKING) return [];
   const message = status.message;
   if (message?.role !== Role.ROLE_AGENT || message.taskId !== taskId || message.contextId !== contextId ||
-    !message.extensions.includes(EXTENSION_URI) || message.parts.length !== 1) return;
-  const content = message.parts[0]?.content;
-  if (content?.$case !== "data") return;
-  const data: unknown = content.value;
-  if (!isObject(data) || data.type !== "client_tool_call" || !isNonempty(data.name) || !isNonempty(data.callId) ||
-    !isNonempty(data.definitionMessageId) || !isObject(data.arguments) || !isJson(data.arguments)) return;
-  return { taskId, contextId, definitionMessageId: data.definitionMessageId, callId: data.callId, name: data.name, arguments: structuredClone(data.arguments) };
+    !message.extensions.includes(EXTENSION_URI)) return [];
+  const calls: ToolCall[] = [];
+  for (const part of message.parts) {
+    if (part.content?.$case !== "data") continue;
+    const data: unknown = part.content.value;
+    if (!isObject(data) || data.type !== "client_tool_call" || !isNonempty(data.name) ||
+      !isNonempty(data.callId) || !isNonempty(data.definitionMessageId) ||
+      !isObject(data.arguments) || !isJson(data.arguments)) continue;
+    calls.push({ taskId, contextId, definitionMessageId: data.definitionMessageId,
+      callId: data.callId, name: data.name, arguments: structuredClone(data.arguments) });
+  }
+  return calls;
 }
 
 function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): {
@@ -266,7 +272,7 @@ export function createClientToolsClient(options: ClientOptions) {
       stop();
     }
 
-    function handleEvent(event: StreamResponse): ToolCall | undefined {
+    function handleParts(event: StreamResponse): ToolCall[] {
       const payload = event.payload;
       if (payload?.$case === "task" && task === undefined) {
         const { id, contextId, status } = payload.value;
@@ -284,21 +290,28 @@ export function createClientToolsClient(options: ClientOptions) {
           if (isTerminal(status?.state)) finish();
         }
       }
-      if (!task) return;
+      if (!task) return [];
       if (payload?.$case === "statusUpdate" && payload.value.taskId === task.id &&
         payload.value.contextId === task.contextId && isTerminal(payload.value.status?.state)) finish();
-      const call = decodeCall(event, task);
-      if (!call || !local || controller.signal.aborted || local.handled.has(call.callId)) return call;
-      if (!local.versions.has(call.definitionMessageId)) {
-        report(new Error("Unknown definition message."), call);
-        return call;
+      const calls = decodeCalls(event, task);
+      for (const call of calls) {
+        if (!local || controller.signal.aborted || local.handled.has(call.callId)) continue;
+        if (!local.versions.has(call.definitionMessageId)) {
+          report(new Error("Unknown definition message."), call);
+          continue;
+        }
+        local.handled.add(call.callId);
+        void execute(structuredClone(call)).catch(() => report(new Error("Tool handling failed."), call));
       }
-      local.handled.add(call.callId);
-      void execute(call).catch(() => report(new Error("Tool handling failed."), call));
-      return structuredClone(call);
+      return calls;
     }
 
-    return { message: prepared, handleEvent, stop };
+    // Preserve the original single-call return type while dispatching every part.
+    function handleEvent(event: StreamResponse) {
+      return handleParts(event)[0];
+    }
+
+    return { message: prepared, handleParts, handleEvent, stop };
   }
 
   async function* sendMessageStream(

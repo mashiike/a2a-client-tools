@@ -36,7 +36,9 @@ async function ready(port, server) {
   throw Error("Server did not start");
 }
 
+const multipart = process.argv.includes("--multipart");
 function observe(endpoint, updating) {
+  let merged = false;
   let sawToast, checkedReplay;
   const toast = new Promise(resolve => { sawToast = resolve; });
   const replay = new Promise(resolve => { checkedReplay = resolve; });
@@ -158,6 +160,7 @@ function observe(endpoint, updating) {
     assert.match(type, /^text\/event-stream/);
     res.flushHeaders();
     let pending = "";
+    const buffered = [];
     for await (const chunk of upstream.body.pipeThrough(new TextDecoderStream())) {
       pending += chunk;
       const frames = pending.split(/\r?\n\r?\n/);
@@ -165,8 +168,22 @@ function observe(endpoint, updating) {
       for (const frame of frames) {
         const data = frame.split(/\r?\n/).filter(l => l.startsWith("data:")).map(l => l.slice(5)).join("\n");
         if (data) event(data);
+        if (!multipart) continue;
+        // Test fixture: combine real calls into a single mixed message before
+        // the first blocking call needs its response. Preserve source IDs.
+        const envelope = data && JSON.parse(data);
+        const msg = envelope?.result?.statusUpdate?.status?.message;
+        const part = msg?.parts?.[0];
+        if (part?.data?.type === "client_tool_call" && !merged) {
+          buffered.push(part);
+          if (part.data.name !== "animation") continue;
+          assert.equal(buffered.length, 3);
+          msg.parts = [{ text: "progress" }, buffered[0], { data: { type: "other" } }, ...buffered.slice(1)];
+          merged = true;
+          res.write("data: " + JSON.stringify(envelope) + "\n\n");
+        } else res.write(frame + "\n\n");
       }
-      res.write(chunk);
+      if (!multipart) res.write(chunk);
     }
     res.end();
   }
@@ -181,6 +198,7 @@ function observe(endpoint, updating) {
     assert.deepEqual([...calls.values()], ["timer","toast","animation","size"]);
     assert.deepEqual(replies.sort(), ["animation","size","timer"]);
     assert.ok(complete);
+    if (multipart) assert.ok(merged);
   }};
 }
 

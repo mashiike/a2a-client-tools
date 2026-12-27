@@ -14,7 +14,7 @@ This document defines what an application can do with either SDK and what it can
 | Return outcomes | Apply the protocol flags. Preserve explicit false, distinguish JSON null from absence, and sanitize handler errors. Report failures locally when no reply is due. |
 | Recover from a lost acknowledgement | Retry the same outcome with bounded backoff while the task is active. Stop on expiry or rejection. Never rerun a handler to retry delivery. |
 
-A slow handler must allow unrelated events to reach the application.
+Recognize every invocation Part independently, including multiple calls from different definition messages. Preserve unrelated content for the application. A slow handler must allow other calls and ordinary events to proceed. Deduplicate by task and call ID, never by the containing message ID. Servers may group invocations without changing the settlement or callback contract of any call.
 
 ## 2. Server capabilities
 

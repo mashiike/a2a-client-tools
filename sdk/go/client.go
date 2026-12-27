@@ -227,7 +227,8 @@ func (c *Client) send(ctx context.Context, request *a2a.SendMessageRequest, upda
 				c.mu.Unlock()
 				stopSubmissions()
 			}
-			if call, ok := recognize(event, task); ok && local != nil {
+			calls, callsOnly := recognize(event, task)
+			for _, call := range calls {
 				c.mu.Lock()
 				v, known := local.versions[call.DefinitionMessageID]
 				seen := local.seen[call.CallID]
@@ -240,6 +241,8 @@ func (c *Client) send(ctx context.Context, request *a2a.SendMessageRequest, upda
 				} else if !seen {
 					go c.handle(ctx, inactive, v, call, time.Now())
 				}
+			}
+			if callsOnly {
 				continue
 			}
 			if !yield(event, nil) {
@@ -250,26 +253,48 @@ func (c *Client) send(ctx context.Context, request *a2a.SendMessageRequest, upda
 	}
 }
 
-func recognize(event a2a.Event, task a2a.TaskInfo) (Call, bool) {
+// Only consume events consisting entirely of client calls. In mixed messages
+// the application receives the original event, including other extensions.
+func recognize(event a2a.Event, task a2a.TaskInfo) ([]Call, bool) {
 	status, ok := event.(*a2a.TaskStatusUpdateEvent)
 	if !ok || task.TaskID == "" || task.ContextID == "" || status.Status.State != a2a.TaskStateWorking ||
 		status.TaskID != task.TaskID || status.ContextID != task.ContextID {
-		return Call{}, false
+		return nil, false
 	}
 	msg := status.Status.Message
 	if msg == nil || msg.Role != a2a.MessageRoleAgent || msg.TaskID != task.TaskID || msg.ContextID != task.ContextID ||
-		!slices.Contains(msg.Extensions, URI) || len(msg.Parts) != 1 || msg.Parts[0] == nil {
-		return Call{}, false
+		!slices.Contains(msg.Extensions, URI) {
+		return nil, false
 	}
-	raw, err := json.Marshal(msg.Parts[0].Data())
-	if err != nil {
-		return Call{}, false
+	var calls []Call
+	for _, part := range msg.Parts {
+		if part == nil || part.Data() == nil {
+			continue
+		}
+		raw, err := json.Marshal(part.Data())
+		if err != nil {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			continue
+		}
+		var call Call
+		var kind string
+		if json.Unmarshal(fields["type"], &kind) != nil || kind != "client_tool_call" ||
+			json.Unmarshal(fields["definitionMessageId"], &call.DefinitionMessageID) != nil || call.DefinitionMessageID == "" ||
+			json.Unmarshal(fields["callId"], &call.CallID) != nil || call.CallID == "" ||
+			json.Unmarshal(fields["name"], &call.Name) != nil || call.Name == "" {
+			continue
+		}
+		call.Arguments = fields["arguments"]
+		if len(call.Arguments) == 0 || call.Arguments[0] != '{' {
+			continue
+		}
+		call.TaskID, call.ContextID = task.TaskID, task.ContextID
+		calls = append(calls, call)
 	}
-	var wire invocation
-	if json.Unmarshal(raw, &wire) != nil || wire.Type != "client_tool_call" || wire.DefinitionMessageID == "" || wire.CallID == "" || wire.Name == "" {
-		return Call{}, false
-	}
-	return Call{wire.DefinitionMessageID, task.TaskID, task.ContextID, wire.CallID, wire.Name, wire.Arguments}, true
+	return calls, len(calls) > 0 && len(calls) == len(msg.Parts)
 }
 
 func (c *Client) report(call Call, err error) {

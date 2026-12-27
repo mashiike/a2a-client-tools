@@ -1,0 +1,52 @@
+name: Verify Client Tools
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: sdk/go/go.mod
+          cache-dependency-path: |
+            sdk/go/go.sum
+            examples/go/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            sdk/typescript/package-lock.json
+            examples/typescript/package-lock.json
+      - name: Test Go SDK and build both Go examples
+        run: |
+          mkdir -p .build
+          (cd sdk/go && go test -mod=readonly -race ./...)
+          cd examples/go
+          go test -mod=readonly -race ./...
+          go build -mod=readonly -o ../../.build/server ./server
+          go build -mod=readonly -o ../../.build/client ./client
+      - name: Build and test TypeScript SDK and install examples
+        run: |
+          npm --prefix sdk/typescript ci
+          npm --prefix sdk/typescript test
+          npm --prefix examples/typescript ci
+      - name: Exercise all four client and server pairings
+        run: node conformance/examples.mjs
+      - name: Check dependency files for drift
+        run: git diff --exit-code -- sdk examples

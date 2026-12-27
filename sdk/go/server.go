@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -155,6 +156,9 @@ func (admission) Before(ctx context.Context, callCtx *a2asrv.CallContext, req *a
 		ctx = context.WithValue(ctx, admittedKey{}, definitions)
 	}
 	callCtx.Extensions().Activate(Extension())
+	if active, ok := ctx.Value(activationKey{}).(*atomic.Bool); ok {
+		active.Store(true)
+	}
 	return ctx, nil, nil
 }
 

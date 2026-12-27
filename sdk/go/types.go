@@ -100,7 +100,7 @@ func (offlineSchemaLoader) Load(url string) (any, error) {
 }
 
 func compileDefinition(d Definition) (registered, error) {
-	if d.Name == "" || (d.TimeoutMS != nil && *d.TimeoutMS <= 0) {
+	if d.Name == "" || (d.TimeoutMS != nil && (*d.TimeoutMS <= 0 || *d.TimeoutMS > 2147483647)) {
 		return registered{}, errors.New("invalid tool name or timeout")
 	}
 	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(d.InputSchema))

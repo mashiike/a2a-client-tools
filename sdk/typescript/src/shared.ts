@@ -134,7 +134,7 @@ export function compileCatalog(tools: unknown): Map<string, RegisteredTool> {
       throw new TypeError("Invalid or duplicate tool definition.");
     }
     const { name, description, inputSchema, timeoutMs, returnsResult, blocking } = tool;
-    if ((timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isInteger(timeoutMs) || timeoutMs <= 0)) ||
+    if ((timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2147483647)) ||
       (returnsResult !== undefined && typeof returnsResult !== "boolean") ||
       (blocking !== undefined && typeof blocking !== "boolean")) {
       throw new TypeError("Invalid tool flags or timeout.");

@@ -28,6 +28,11 @@ func main() {
 		Name: "Client Tools Go example", Description: "Run four local tools.", Version: "1.0",
 		SupportedInterfaces: []*a2a.AgentInterface{a2a.NewAgentInterface("http://"+addr+"/a2a", a2a.TransportProtocolJSONRPC)},
 		Capabilities:        a2a.AgentCapabilities{Streaming: true, Extensions: []a2a.AgentExtension{*clienttools.Extension()}},
+		Skills: []a2a.AgentSkill{{
+			ID: "client-tools", Name: "Run client tools",
+			Description: "Invoke a timer, toast, animation and size query.",
+			Tags:        []string{"example"},
+		}},
 		DefaultInputModes:   []string{"text/plain"}, DefaultOutputModes: []string{"text/plain"},
 	}
 	mux := http.NewServeMux()

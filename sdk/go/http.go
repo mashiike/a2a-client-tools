@@ -2,6 +2,7 @@ package clienttools
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -63,6 +65,43 @@ type failure struct {
 
 const maxRPCBody = 1 << 20
 
+type activationKey struct{}
+
+// Admission can run in the SDK's event goroutine. Only the HTTP writer
+// goroutine may touch response headers, including on an early keep-alive.
+type activationWriter struct {
+	http.ResponseWriter
+	active atomic.Bool
+	sent   bool
+}
+
+func (w *activationWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *activationWriter) prepare() {
+	if w.sent {
+		return
+	}
+	w.sent = true
+	if w.active.Load() && !hasExtension(w.Header().Values(a2a.SvcParamExtensions)) {
+		w.Header().Add(a2a.SvcParamExtensions, URI)
+	}
+}
+
+func (w *activationWriter) WriteHeader(code int) {
+	w.prepare()
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *activationWriter) Write(data []byte) (int, error) {
+	w.prepare()
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *activationWriter) Flush() {
+	w.prepare()
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 // WrapHandler routes ClientTools.SubmitResults on the same JSON-RPC endpoint.
 // Install it inside the host's HTTP authentication middleware. The router
 // buffers the envelope. Apply the host's body limit with http.MaxBytesHandler.
@@ -81,7 +120,13 @@ func (s *Server) WrapHandler(next http.Handler) http.Handler {
 		_ = r.Body.Close()
 		var request rpcRequest
 		if json.Unmarshal(body, &request) != nil || request.Method != SubmitMethod {
-			forward := r.Clone(r.Context())
+			ctx := r.Context()
+			if hasExtension(r.Header.Values(a2a.SvcParamExtensions)) {
+				writer := &activationWriter{ResponseWriter: w}
+				ctx = context.WithValue(ctx, activationKey{}, &writer.active)
+				w = writer
+			}
+			forward := r.Clone(ctx)
 			forward.Body = io.NopCloser(bytes.NewReader(body))
 			next.ServeHTTP(w, forward)
 			return

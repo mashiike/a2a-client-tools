@@ -4,7 +4,7 @@ import {
 } from "@a2a-js/sdk/client";
 import {
   compileDelta, type Deletion, type RegisteredTool, expectsCallback, EXTENSION_URI, isJson, isNonempty, isObject, SUBMIT_METHOD,
-  type JsonObject, type Submission, type ToolCall, type ToolDefinition
+  type JsonObject, type Submission, type SubmitResultsParams, type ToolCall, type ToolDefinition
 } from "./shared.js";
 
 export interface LocalTool {
@@ -135,6 +135,13 @@ export function createClientToolsClient(options: ClientOptions) {
   }
 
   async function submitResult(submission: Submission, optionsForCall: { headers?: HeadersInit; signal?: AbortSignal } = {}): Promise<void> {
+    const { taskId, tenant, ...item } = submission;
+    const rejected = await submitResults({ taskId, ...(tenant === undefined ? {} : { tenant }), results: [item] }, optionsForCall);
+    if (rejected.length) throw new SubmissionRejected(undefined);
+  }
+
+  async function submitResults(submission: SubmitResultsParams, optionsForCall: { headers?: HeadersInit; signal?: AbortSignal } = {}): Promise<number[]> {
+    if (!submission.taskId || !submission.results.length) throw new TypeError("Expected a task and nonempty results.");
     const id = globalThis.crypto.randomUUID();
     const headers = requestHeaders(optionsForCall.headers);
     headers.set("Content-Type", "application/json");
@@ -159,8 +166,10 @@ export function createClientToolsClient(options: ClientOptions) {
         typeof body.error.message === "string") {
         throw new SubmissionRejected(body.error.code as number);
       }
-      if (response.ok && !Object.hasOwn(body, "error") && isObject(body.result) && Object.keys(body.result).length === 0) {
-        return;
+      if (response.ok && !Object.hasOwn(body, "error") && isObject(body.result)) {
+        const indexes = body.result.rejected;
+        if (Array.isArray(indexes) && indexes.every((n, i) => Number.isInteger(n) &&
+            n >= 0 && n < submission.results.length && (!i || n > indexes[i - 1]))) return indexes;
       }
     }
     if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
@@ -351,5 +360,5 @@ export function createClientToolsClient(options: ClientOptions) {
     }
   }
 
-  return { prepare, submitResult, sendMessageStream };
+  return { prepare, submitResult, submitResults, sendMessageStream };
 }

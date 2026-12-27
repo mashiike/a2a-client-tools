@@ -11,7 +11,7 @@ An independent draft extension for A2A 1.0 with experimental Go and TypeScript r
 
 The same four tools run in each pairing. The timer gives the server a handle immediately. The server dispatches a toast without a callback, waits for an animation to finish, reads a value synchronously and retrieves the timer result. No LLM or provider credentials are required.
 
-The current pre-release draft requires `definitionMessageId` on invocations. Upgrade both peers together when moving from the earlier fixed-catalog prototype.
+The current pre-release draft requires `definitionMessageId` on invocation Parts and uses `ClientTools.SubmitResults` for both single and grouped outcomes. Upgrade both peers together when moving from the earlier fixed-catalog prototype.
 
 ## Scope
 

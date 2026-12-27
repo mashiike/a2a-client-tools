@@ -217,3 +217,15 @@ test("concurrent registrations preserve independent deltas and isolate inactive 
   assert.deepEqual(sdk.definitions(inactive), []);
   assert.deepEqual(sdk.definitions(context).map(t => t.name).sort(), ["a", "b"]);
 });
+
+test("partial acceptance preserves a valid failure and a replay after deadline", async () => {
+  const { sdk, context, bus, events } = await setup([{ ...base, blocking: false }], 100);
+  await sdk.invoke(context, bus, "probe", { value: 1 });
+  await sdk.invoke(context, bus, "probe", { value: 2 });
+  const failed = { callId: events[0]!.callId, status: "failed", error: { code: "X", message: "Denied" } };
+  const success = { callId: events[1]!.callId, status: "completed", result: null };
+  assert.deepEqual(sdk.acceptResults(positiveScope, context.taskId, [failed, null]), { rejected: [1] });
+  await delay(120);
+  assert.deepEqual(sdk.acceptResults(positiveScope, context.taskId, [success, failed]), { rejected: [0] });
+  sdk.closeTask(positiveScope, context.taskId);
+});

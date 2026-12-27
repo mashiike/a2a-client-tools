@@ -34,6 +34,8 @@ The harness decides how to schedule calls, manage threads and run inference. For
 
 Validate arguments before dispatch. Validation or dispatch failure produces an error without a usable promise. Successful dispatch alone does not establish execution success.
 
+Clients can submit a nonempty list for one task and identify the rejected entries by position. Automatic handlers may send one ready outcome at a time. A rejected entry must not trigger retries of accepted neighbors. A valid failed outcome is an accepted submission. Distinguish per-entry rejection from a request-level failure.
+
 ## 3. Completion and lifetime
 
 - Apply the host's authorization policy. Calls in different tasks remain independent even with identical call IDs.
@@ -110,4 +112,3 @@ Each call to `await_tool_calls` returns its own snapshot. The original dispatch 
 ## 6. Verification and bindings
 
 The [shared checks](../conformance/README.md) exercise these capabilities through each SDK's public surface. The [Go](go/design.md) and [TypeScript](typescript/design.md) proposals specify integration with their respective official SDKs. Neither proposal defines requirements for the other.
-

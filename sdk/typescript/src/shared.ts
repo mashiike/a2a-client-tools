@@ -2,7 +2,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv";
 
 export const EXTENSION_URI = "https://mashiike.github.io/experimental-ext-client-tools/v1";
-export const SUBMIT_METHOD = "ClientTools.SubmitResult";
+export const SUBMIT_METHOD = "ClientTools.SubmitResults";
 
 export type Json = null | boolean | number | string | Json[] | JsonObject;
 export interface JsonObject { [key: string]: Json }
@@ -38,7 +38,9 @@ export interface AwaitToolCallsArgs {
 }
 export type AwaitResult = { results: CallSnapshot[] } | Failed;
 
-export type Submission = { taskId: string; callId: string; tenant?: string } & (
+export type Submission = { taskId: string; tenant?: string } & ResultEntry;
+export type SubmitResultsParams = { taskId: string; tenant?: string; results: readonly ResultEntry[] };
+export type ResultEntry = { callId: string } & (
   { status: "completed"; result?: Json } |
   { status: "failed"; error: { code: string; message: string } }
 );

@@ -319,6 +319,21 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
     for (const call of task.calls.values()) settle(call, failed("Task closed before the tool settled."));
   }
 
+  function acceptResults(scope: AuthorizedScope, taskId: string, results: unknown[]) {
+    if (!tasks.has(taskKey(scope, taskId)) || !results.length) invalidSubmission("Invalid task or results.");
+    const rejected: number[] = [];
+    results.forEach((entry, index) => {
+      try {
+        if (!isObject(entry)) invalidSubmission("Invalid result entry.");
+        acceptResult(scope, { ...entry, taskId, tenant: scope.tenant });
+      } catch (error) {
+        if (!(error instanceof SubmissionError)) throw error;
+        rejected.push(index);
+      }
+    });
+    return { rejected };
+  }
+
   function acceptResult(scope: AuthorizedScope, params: unknown): void {
     if (!isObject(params) || !isNonempty(params.taskId) || !isNonempty(params.callId) ||
       (params.tenant !== undefined && typeof params.tenant !== "string") ||
@@ -376,6 +391,7 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
         if (!extensions?.includes(EXTENSION_URI)) throw new SubmissionError(-32008, "Client tools extension is required.");
         const params = body.params;
         if (!isObject(params) || !isNonempty(params.taskId) ||
+          !Array.isArray(params.results) || !params.results.length ||
           (params.tenant !== undefined && typeof params.tenant !== "string")) {
           invalidSubmission("Invalid tool callback parameters.");
         }
@@ -389,8 +405,8 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
         if (!scope) throw new SubmissionError(-32001, "Tool call is unavailable.");
         context.addActivatedExtension(EXTENSION_URI);
         res.setHeader("A2A-Extensions", EXTENSION_URI);
-        acceptResult(scope, params);
-        res.json({ jsonrpc: "2.0", id, result: {} });
+        const result = acceptResults(scope, params.taskId, params.results);
+        res.json({ jsonrpc: "2.0", id, result });
       } catch (error) {
         const rpcError = error instanceof SubmissionError
           ? { code: error.code, message: error.message }
@@ -400,5 +416,5 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
     };
   }
 
-  return { admit, register, snapshot, authorizedScope, definitions, invoke, awaitToolCalls, closeTask, acceptResult, middleware };
+  return { admit, register, snapshot, authorizedScope, definitions, invoke, awaitToolCalls, closeTask, acceptResult, acceptResults, middleware };
 }

@@ -39,7 +39,9 @@ async function ready(port, server) {
 const multipart = process.argv.includes("--multipart");
 function observe(endpoint, updating) {
   let merged = false;
-  let sawToast, checkedReplay;
+  let sawToast, checkedReplay, timerReady, timerAck;
+  const timerReplayed = new Promise(resolve => { timerAck = resolve; });
+  const timerEntry = new Promise(resolve => { timerReady = resolve; });
   const toast = new Promise(resolve => { sawToast = resolve; });
   const replay = new Promise(resolve => { checkedReplay = resolve; });
   const sources = new Map();
@@ -78,6 +80,7 @@ function observe(endpoint, updating) {
     for await (const chunk of req) body += chunk;
     const {id, params, method} = JSON.parse(body);
     const streaming = method === "SendStreamingMessage";
+    const item = params.results?.[0];
     if (streaming) {
       assert.ok(params.message.extensions.includes(uri));
       for (const entry of params.message.metadata[uri].tools) {
@@ -88,17 +91,21 @@ function observe(endpoint, updating) {
         }
       }
     } else {
-      assert.equal(method, "ClientTools.SubmitResult");
+      assert.equal(method, "ClientTools.SubmitResults");
+      assert.equal(params.results.length, 1);
       assert.equal(params.taskId, task.id);
-      const name = calls.get(params.callId);
+      const name = calls.get(item.callId);
       assert.ok(["animation","size","timer"].includes(name));
-      assert.equal(params.status, "completed");
-      if (name === "animation") assert.ok(!("result" in params));
-      else assert.equal(params.result, 7);
+      assert.equal(item.status, "completed");
+      if (name === "animation") assert.ok(!("result" in item));
+      else assert.equal(item.result, 7);
       trace.push("←" + name);
       replies.push(name);
       // Prove the server can dispatch another tool before the timer settles.
-      if (name === "timer") await Promise.all([toast, replay]);
+      if (name === "timer") {
+        timerReady(item);
+        await Promise.all([toast, replay]);
+      }
     }
     const headers = new Headers();
     for (const key of ["content-type","accept","a2a-version","a2a-extensions"])
@@ -126,13 +133,28 @@ function observe(endpoint, updating) {
       const reply = await probe("invalid-update", invalid);
       assert.equal(reply.error?.code, -32602);
     }
-    if (!streaming && calls.get(params.callId) === "size") {
+    if (!streaming && calls.get(item.callId) === "size") {
+      if (multipart) await timerReplayed; // Keep the task open until both retries finish.
       const toastId = [...calls].find(([, name]) => name === "toast")?.[0];
       assert.ok(toastId);
-      const forbidden = await probe("forbidden", { taskId: params.taskId, callId: toastId, status: "completed" });
-      assert.equal(forbidden.error?.code, -32602);
-      const { result, ...missing } = params;
-      assert.equal((await probe("missing", missing)).error?.code, -32602);
+      const forbidden = await probe("forbidden", { taskId: task.id, results: [{ callId: toastId, status: "completed" }] });
+      assert.deepEqual(forbidden.result, { rejected: [0] });
+      const { result, ...missing } = item;
+      assert.deepEqual((await probe("missing", { taskId: task.id, results: [missing] })).result, { rejected: [0] });
+    }
+    if (!streaming && calls.get(item.callId) === "animation") {
+      for (const results of [[], null, {}]) {
+        const invalid = await probe("invalid-list", { taskId: task.id, results });
+        assert.equal(invalid.error?.code, -32602);
+      }
+      // Combine two real outcomes with invalid entries. Subsequent individual
+      // submissions exercise identical retries after a lost acknowledgement.
+      if (multipart) {
+        const timer = await timerEntry;
+        const results = [timer, {}, item, { ...timer, result: 8 }, null, item];
+        const mixed = await probe("mixed", { taskId: task.id, results });
+        assert.deepEqual(mixed.result, { rejected: [1, 3, 4] });
+      }
     }
     const upstream = await fetch(endpoint, { method: "POST", headers, body, signal: AbortSignal.timeout(12000) });
     assert.equal(upstream.status, 200);
@@ -144,16 +166,17 @@ function observe(endpoint, updating) {
       const ack = await upstream.text();
       const parsed = JSON.parse(ack);
       assert.equal(parsed.id, id);
-      assert.deepEqual(parsed.result, {});
-      if (calls.get(params.callId) === "animation") {
-        assert.deepEqual((await probe("duplicate", params)).result, {});
+      assert.deepEqual(parsed.result, { rejected: [] });
+      if (calls.get(item.callId) === "animation") {
+        assert.deepEqual((await probe("duplicate", params)).result, { rejected: [] });
         const conflict = await probe("conflict", {
-          taskId: params.taskId, callId: params.callId, status: "failed",
-          error: {code: "DENIED", message: "Denied"}
+          taskId: params.taskId, results: [{ callId: item.callId, status: "failed",
+          error: {code: "DENIED", message: "Denied"} }]
         });
-        assert.ok(conflict.error);
+        assert.deepEqual(conflict.result, { rejected: [0] });
         checkedReplay();
       }
+      if (calls.get(item.callId) === "timer") timerAck();
       res.end(ack);
       return;
     }

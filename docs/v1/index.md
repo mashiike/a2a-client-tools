@@ -194,15 +194,13 @@ For example, a single message can include these parts if the timer was offered i
 
 If the toast has both flags false, only the timer needs a callback.
 
-Each call MUST carry `definitionMessageId`, the messageId of the client message that supplied this particular tool. Resolve by task, definitionMessageId and name. In this example m1 supplied the definition and m2 announces the call. Never substitute a newer same-name handler for an unknown definition. If a version is unavailable the client may ignore the call or report failure when the original contract expects a callback. An unanswered call that expects a callback can time out. The result RPC still uses taskId and callId alone.
+Each call MUST carry `definitionMessageId`, the messageId of the client message that supplied this particular tool. Resolve by task, definitionMessageId and name. In the single-timer example m1 supplied the definition and m2 announces the call. Never substitute a newer same-name handler for an unknown definition. If a version is unavailable the client may ignore the call or report failure when the original contract expects a callback. An unanswered call that expects a callback can time out. The result RPC still uses taskId and callId alone.
 
 A notification can reach multiple subscribers. Receiving it does not grant execution or submission rights. Applications decide how to handle duplicate deliveries, disconnections and replay. The extension makes no delivery or exactly-once execution guarantee.
 
-## 4. ClientTools.SubmitResult
+## 4. ClientTools.SubmitResults
 
-Send one JSON-RPC request object per HTTP POST for each call requiring a callback, even when several calls arrived in one message. This extension does not require support for JSON-RPC batch arrays.
-
-For the timer above, copy t1 from statusUpdate.taskId and call-1 from the invocation data. Send a separate HTTP POST to the same endpoint as soon as the handler settles. Do not wait for the stream to close. The client does not send a new SendMessage or write into the SSE response.
+POST one JSON-RPC object to the same endpoint. Put one or more ready outcomes for a single task in `params.results`, even for a single call. Calls can come from different messages. Send results promptly without waiting for unrelated handlers or for the SSE stream to close. Omit calls with both flags false. A top-level JSON-RPC batch is unnecessary.
 
 The [A2A AgentInterface](https://a2a-protocol.org/latest/specification/) routing rule also applies to this extension method. If the selected interface specifies `tenant`, include that value in `params.tenant` alongside `taskId`, just as in `SendStreamingMessage`. The examples assume an interface without `tenant`.
 
@@ -217,55 +215,62 @@ A2A-Version: 1.0
 A2A-Extensions: https://mashiike.github.io/experimental-ext-client-tools/v1
 ```
 
-Request body follows. The JSON-RPC method is `ClientTools.SubmitResult`. Each request requires its own JSON-RPC id. The taskId and callId correlate the outcome with the invocation independently of that id.
+Request body follows. The JSON-RPC method is `ClientTools.SubmitResults`. Each request requires its own JSON-RPC id. The taskId and callId correlate the outcome with the invocation independently of that id.
 
 ```json
 {
   "jsonrpc": "2.0",
   "id": "request-2",
-  "method": "ClientTools.SubmitResult",
+  "method": "ClientTools.SubmitResults",
   "params": {
     "taskId": "t1",
-    "callId": "call-1",
-    "status": "completed",
-    "result": 3012
+    "results": [
+      {"callId": "call-1", "status": "completed", "result": 3012}
+    ]
   }
 }
 ```
 
-The server records the outcome before acknowledging it. Acceptance does not imply the agent has consumed the result.
+Each entry requires a nonempty string `callId` and one of two statuses.
+
+- `completed` requires `result` when returnsResult is true. Any JSON value including null is permitted. For completion only, omit result. The error field MUST be absent.
+- `failed` requires an error object containing nonempty string code and message fields. The result field MUST be absent. A reported tool failure is a valid outcome.
+
+### Acknowledgement
+
+The server records accepted outcomes before acknowledging them. Match the response by JSON-RPC id. Keep processing the event stream independently.
 
 ```json
-{"jsonrpc": "2.0", "id": "request-2", "result": {}}
+{"jsonrpc":"2.0","id":"request-2","result":{"rejected":[]}}
 ```
 
-Match the acknowledgement to request-2. Keep processing request-1 independently until the task ends. The empty object acknowledges submission, including when the tool failed. A top-level JSON-RPC error means the submission itself was rejected.
+The server MUST return `result.rejected` on success. It lists the zero-based positions of rejected entries exactly once in ascending order. All other entries were accepted, including identical retries of retained outcomes. Acceptance does not imply the agent has consumed a result.
 
-Independent example: task t2 registered a blocking animation with returnsResult false. Its completion request omits result:
-
-```json
-{"jsonrpc":"2.0","id":"request-3","method":"ClientTools.SubmitResult","params":{"taskId":"t2","callId":"call-2","status":"completed"}}
-```
-
-When both flags are false, send no POST at all. The server owns the deadline.
-
-All submissions require taskId, callId and status. Only these two statuses are valid:
-
-- **completed** requires result when returnsResult is true. Any JSON value including null is permitted. For completion only, omit result. The error field MUST be absent.
-- **failed** requires an error object containing nonempty string code and message fields. The result field MUST be absent. A failed tool is a valid submission and receives the same acknowledgement.
-
-Alternative to the successful timer submission above:
+For example, the second entry below lacks a call ID. The first reports a completed animation without a value. The third reports a failed timer.
 
 ```json
 {
-  "taskId": "t1",
-  "callId": "call-1",
-  "status": "failed",
-  "error": {"code": "TIMER_UNAVAILABLE", "message": "The timer could not start."}
+  "jsonrpc": "2.0",
+  "id": "request-3",
+  "method": "ClientTools.SubmitResults",
+  "params": {
+    "taskId": "t2",
+    "results": [
+      {"callId": "animation-1", "status": "completed"},
+      {"status": "completed"},
+      {"callId": "timer-1", "status": "failed", "error": {"code": "DENIED", "message": "Permission denied."}}
+    ]
+  }
 }
 ```
 
-The agent applies its A2A authorization policy to this method. Knowing a taskId and callId does not authorize a submission. Invalid parameters, including a callback when both flags are false, yield JSON-RPC Invalid params (-32602).
+```json
+{"jsonrpc":"2.0","id":"request-3","result":{"rejected":[1]}}
+```
+
+Validate the envelope, task and authorization before processing any entries. Apply the agent's A2A authorization policy. Knowing taskId and callId does not authorize a submission. A missing or invalid taskId or an absent, empty or non-array results field yields JSON-RPC Invalid params (-32602). A task-level rejection applies to the entire request.
+
+Process entries independently in array order. Reject malformed entries, unknown, expired or ineligible calls and conflicting duplicates by index, even if every entry is rejected. A rejected entry does not settle a call or roll back another entry. The first valid outcome wins.
 
 ## 5. Matching results to calls
 
@@ -273,7 +278,9 @@ Each (taskId, callId) identifies one logical call. The server MUST match replies
 
 The callback deadline runs from dispatch. Expiry ends the wait and says nothing about whether the tool ran. Blocking calls must settle or expire before successful task completion. Nonblocking calls do not keep the task alive. A late reply cannot reopen a closed call or task.
 
-Reject unknown calls, conflicting outcomes and attempts to settle expired or closed calls with a JSON-RPC error. An identical repeat of an accepted outcome may be acknowledged again.
+The deadline applies to unsettled calls. While the task is active, acknowledge a repeat of a previously accepted outcome even after its deadline. Compare the status and the original result (including its presence), or the error code and message. Ignore object member order and whitespace outside strings. Preserve array order and reuse the same numeric representations on retry.
+
+If delivery is uncertain, the client can resubmit the same outcomes while the task is active. Match rejection indexes to the specific request being acknowledged. A retry MUST NOT execute a tool again.
 
 ## 6. Trust boundaries
 
@@ -291,4 +298,3 @@ Clients validate arguments against the local definition and enforce local permis
 - Two different replies to one call cannot produce two outcomes.
 - An unauthorized submission leaves the call open for an authorized reply.
 - A reply after expiry cannot reopen the call.
-

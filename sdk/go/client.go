@@ -330,7 +330,7 @@ func (c *Client) handle(ctx context.Context, inactive <-chan struct{}, version l
 	if err == nil && d.returnsResult() && !json.Valid(value) {
 		err = &ToolError{"INVALID_RESULT", "Client tool did not return a JSON value."}
 	}
-	params := submission{Tenant: c.endpoint.Tenant, TaskID: call.TaskID, CallID: call.CallID, Status: "completed"}
+	params := submission{CallID: call.CallID, Status: "completed"}
 	if err != nil {
 		f := safeFailure(err)
 		params.Status = "failed"
@@ -338,7 +338,7 @@ func (c *Client) handle(ctx context.Context, inactive <-chan struct{}, version l
 	} else if d.returnsResult() {
 		params.Result = value
 	}
-	if err := c.submit(ctx, inactive, params, received, d.TimeoutMS); err != nil {
+	if err := c.submit(ctx, inactive, call.TaskID, params, received, d.TimeoutMS); err != nil {
 		c.report(call, err)
 	}
 }
@@ -351,7 +351,7 @@ func safeFailure(err error) *ToolError {
 	return &ToolError{"EXECUTION_FAILED", "Client tool execution failed."}
 }
 
-func (c *Client) submit(ctx context.Context, inactive <-chan struct{}, params submission, received time.Time, timeout *int64) error {
+func (c *Client) submit(ctx context.Context, inactive <-chan struct{}, taskID a2a.TaskID, params submission, received time.Time, timeout *int64) error {
 	// Use a local bound for retries. The server may have a shorter deadline.
 	deadline := time.Now().Add(30 * time.Second)
 	if timeout != nil {
@@ -359,12 +359,7 @@ func (c *Client) submit(ctx context.Context, inactive <-chan struct{}, params su
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	id, _ := json.Marshal(a2a.NewMessageID())
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return err
-	}
-	body, err := json.Marshal(rpcRequest{"2.0", id, SubmitMethod, raw})
+	body, id, err := c.resultRequest(taskID, []Submission{params})
 	if err != nil {
 		return err
 	}
@@ -387,7 +382,11 @@ func (c *Client) submit(ctx context.Context, inactive <-chan struct{}, params su
 			case <-timer.C:
 			}
 		}
-		last = c.submitOnce(ctx, body, id)
+		indexes, err := c.submitOnce(ctx, body, id, 1)
+		if len(indexes) > 0 {
+			return errors.New("client tool outcome rejected")
+		}
+		last = err
 		var rejected *rpcError
 		if last == nil || errors.As(last, &rejected) || ctx.Err() != nil {
 			return last
@@ -403,10 +402,32 @@ func minTime(a, b time.Time) time.Time {
 	return a
 }
 
-func (c *Client) submitOnce(ctx context.Context, body, id []byte) error {
+func (c *Client) resultRequest(taskID a2a.TaskID, items []Submission) ([]byte, []byte, error) {
+	if taskID == "" || len(items) == 0 {
+		return nil, nil, a2a.ErrInvalidParams
+	}
+	id, _ := json.Marshal(a2a.NewMessageID())
+	raw, err := json.Marshal(resultParams[Submission]{Tenant: c.endpoint.Tenant, TaskID: taskID, Results: items})
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err := json.Marshal(rpcRequest{"2.0", id, SubmitMethod, raw})
+	return body, id, err
+}
+
+// SubmitResults posts outcomes for one task once and returns zero-based rejected indexes.
+func (c *Client) SubmitResults(ctx context.Context, taskID a2a.TaskID, items []Submission) ([]int, error) {
+	body, id, err := c.resultRequest(taskID, items)
+	if err != nil {
+		return nil, err
+	}
+	return c.submitOnce(ctx, body, id, len(items))
+}
+
+func (c *Client) submitOnce(ctx context.Context, body, id []byte, count int) ([]int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint.URL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header = c.options.Headers.Clone()
 	if req.Header == nil {
@@ -418,25 +439,32 @@ func (c *Client) submitOnce(ctx context.Context, body, id []byte) error {
 	req.Header.Add(a2a.SvcParamExtensions, URI)
 	r, err := c.options.HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer r.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(r.Body, maxRPCBody+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var reply rpcResponse
 	if len(data) <= maxRPCBody && json.Unmarshal(data, &reply) == nil && reply.JSONRPC == "2.0" && bytes.Equal(reply.ID, id) {
 		if reply.Error != nil {
-			return reply.Error
+			return nil, reply.Error
 		}
-		var result map[string]json.RawMessage
-		if json.Unmarshal(reply.Result, &result) == nil && result != nil && len(result) == 0 {
-			return nil
+		var ack resultAck
+		if r.StatusCode >= 200 && r.StatusCode < 300 && json.Unmarshal(reply.Result, &ack) == nil && ack.Rejected != nil {
+			prev := -1
+			for _, i := range ack.Rejected {
+				if i <= prev || i >= count {
+					return nil, errors.New("invalid rejection index")
+				}
+				prev = i
+			}
+			return ack.Rejected, nil
 		}
 	}
 	if r.StatusCode >= 400 && r.StatusCode < 500 && r.StatusCode != http.StatusRequestTimeout && r.StatusCode != http.StatusTooManyRequests {
-		return &rpcError{r.StatusCode, "Client tool submission rejected."}
+		return nil, &rpcError{r.StatusCode, "Client tool submission rejected."}
 	}
-	return errors.New("invalid client tool acknowledgement")
+	return nil, errors.New("invalid client tool acknowledgement")
 }

@@ -528,3 +528,37 @@ func TestRecognizeMixedParts(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSubmitResultsPartial(t *testing.T) {
+	withSession(t, []Definition{probe()}, func(s *Session) {
+		s.emit = func(a2a.Event, error) bool { return true }
+		a, _ := s.Invoke(t.Context(), "probe", args)
+		b, _ := s.Invoke(t.Context(), "probe", args)
+		s.server.authorize = func(*http.Request, string, a2a.TaskID) error { return nil }
+		httpServer := httptest.NewServer(s.server.WrapHandler(http.NotFoundHandler()))
+		defer httpServer.Close()
+		client, err := NewClient(t.Context(), a2a.NewAgentInterface(httpServer.URL, a2a.TransportProtocolJSONRPC), nil, ClientOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		items := []Submission{
+			{CallID: a.CallID, Status: "completed", Result: json.RawMessage("null")},
+			{CallID: b.CallID, Status: "completed"},
+			{CallID: b.CallID, Status: "failed", Error: json.RawMessage(`{"code":"DENIED","message":"Denied"}`)},
+			{CallID: a.CallID, Status: "completed", Result: json.RawMessage("7")},
+		}
+		for attempt := range 2 {
+			if attempt == 1 {
+				s.scope.mu.Lock()
+				s.scope.calls[b.CallID].deadline = time.Now().Add(-time.Second)
+				s.scope.mu.Unlock()
+				items[2].Error = json.RawMessage(`{"message":"Denied","code":"DENIED"}`)
+			}
+			rejected, err := client.SubmitResults(t.Context(), "task", items)
+			if err != nil || !slices.Equal(rejected, []int{1, 3}) {
+				t.Fatalf("rejected=%v err=%v", rejected, err)
+			}
+		}
+	})
+}

@@ -17,7 +17,7 @@ npm test
 
 Advertise `EXTENSION_URI` on a streaming JSON-RPC interface. Create one adapter with `createClientTools({ authorize })`. The authorization function receives the official `ServerCallContext` and task ID. Return the host's authorized owner key or `undefined` for denied access. The adapter scopes state by tenant, owner and task ID.
 
-Mount a bounded JSON parser and `tools.middleware({ userBuilder })` at the JSON-RPC route, before the official `jsonRpcHandler`. Supply the same authentication function and custom context builder to both handlers. The middleware handles only `ClientTools.SubmitResult` requests.
+Mount a bounded JSON parser and `tools.middleware({ userBuilder })` at the JSON-RPC route, before the official `jsonRpcHandler`. Supply the same authentication function and custom context builder to both handlers. The middleware handles only `ClientTools.SubmitResults` requests.
 
 In the official request handler, call `admit` synchronously before returning the stream. This selects the extension and validates each delta before opening SSE.
 
@@ -82,3 +82,5 @@ For an application that already consumes A2A events, use `prepare` to build the 
 See the [runnable example](../../examples/typescript/README.md) for both sides.
 
 For mixed messages, `session.handleParts(event)` dispatches all eligible calls and returns every recognized call in Part order, including previously seen IDs. The original `session.handleEvent(event)` also dispatches all eligible calls and returns the first recognized call or undefined. Use one of these entry points per event. The streaming wrapper yields the original event.
+
+Use `await client.submitResults({taskId, results})` for one POST. It returns rejected indexes and throws on request failure. The local submitResult convenience function sends one entry using the same method and throws SubmissionRejected if that entry is rejected.

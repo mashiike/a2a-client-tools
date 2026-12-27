@@ -53,3 +53,5 @@ go run ./client http://127.0.0.1:8080/a2a
 The pair runs a timer, toast, animation and size query. The client prints `PASS` after seeing one execution of each tool and a completed task. To run the Go SDK checks, run `go test -race ./...` from `sdk/go`.
 
 The client scans every Part of a matching update. It dispatches each previously unseen call independently. It consumes call-only updates and yields mixed updates intact so the application can process other Parts. Do not execute the tool Parts again.
+
+Use `client.SubmitResults(ctx, taskID, []clienttools.Submission{...})` for a single POST. It returns rejected indexes and a separate request error. The automatic handler submits one entry promptly and retries ambiguous delivery. Set Result to nil for completion only or to json.RawMessage("null") for a JSON null.

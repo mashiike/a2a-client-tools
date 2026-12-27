@@ -51,7 +51,7 @@ test("S05 replays no handler while retrying an ambiguous acknowledgement", { tim
       attempts.push(request);
       if (attempts.length === 1) throw new TypeError("Connection lost");
       resolveAck();
-      return Response.json({ jsonrpc: "2.0", id: request.id, result: {} });
+      return Response.json({ jsonrpc: "2.0", id: request.id, result: { rejected: [] } });
     }
   });
   let handled = 0;
@@ -76,7 +76,7 @@ test("S05 replays no handler while retrying an ambiguous acknowledgement", { tim
   await ack;
   assert.equal(handled, 1);
   assert.deepEqual(attempts.map(request => request.params), Array.from({ length: 2 }, () => ({
-    taskId: "t1", callId: "call-1", tenant: "t", status: "completed", result: null
+    taskId: "t1", tenant: "t", results: [{ callId: "call-1", status: "completed", result: null }]
   })));
   assert.notEqual(attempts[0]?.id, attempts[1]?.id);
   session.stop();
@@ -95,7 +95,7 @@ test("completion-only omits result, failed execution is sanitized and fire-and-f
         const request = JSON.parse(String(init?.body));
         callbacks.push(request.params);
         finished();
-        return Response.json({ jsonrpc: "2.0", id: request.id, result: {} });
+        return Response.json({ jsonrpc: "2.0", id: request.id, result: { rejected: [] } });
       },
       onError: error => {
         errors.push(error.message);
@@ -117,10 +117,10 @@ test("completion-only omits result, failed execution is sanitized and fire-and-f
       assert.deepEqual(errors, ["Denied"]);
     } else if (mode === "failed") {
       assert.deepEqual(callbacks, [{
-        taskId: "t1", callId: "call-1", status: "failed", error: { code: "DENIED", message: "Denied" }
+        taskId: "t1", results: [{ callId: "call-1", status: "failed", error: { code: "DENIED", message: "Denied" } }]
       }]);
     } else {
-      assert.deepEqual(callbacks, [{ taskId: "t1", callId: "call-1", status: "completed" }]);
+      assert.deepEqual(callbacks, [{ taskId: "t1", results: [{ callId: "call-1", status: "completed" }] }]);
     }
     session.stop();
   }
@@ -173,4 +173,26 @@ test("mixed parts dispatch independently and replay is deduplicated per call", (
   session.handleEvent(event);
   assert.deepEqual(seen, ["call-1", "call-2"]);
   session.stop();
+});
+
+test("submitResults preserves zero-based rejection indexes and checks the ACK", async () => {
+  const params = { taskId: "t", results: [
+    { callId: "a", status: "completed", result: null },
+    { callId: "b", status: "completed" }
+  ] } as const;
+  let rejected = [1];
+  const client = createClientToolsClient({
+    endpoint: "https://example.invalid",
+    fetch: async (_, init) => {
+      const request = JSON.parse(String(init?.body));
+      assert.equal(request.method, "ClientTools.SubmitResults");
+      assert.deepEqual(request.params, params);
+      return Response.json({ jsonrpc: "2.0", id: request.id, result: { rejected } });
+    }
+  });
+  assert.deepEqual(await client.submitResults(params), [1]);
+  for (const invalid of [[2], [0, 0], [1, 0], [-1]]) {
+    rejected = invalid;
+    await assert.rejects(client.submitResults(params));
+  }
 });

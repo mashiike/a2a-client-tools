@@ -24,7 +24,7 @@ if (receipt.status === "pending") {
 
 Create tools once with createClientTools({ authorize, deadlinePolicy }). Mount tools.middleware() before the standard JSON-RPC handler. Use tools.definitions(requestContext) for a read-only view. Pass the bus only to invoke. Use tools.closeTask(authorizedScope, taskId) on terminal state. Neither a bus replacement nor the end of one execute call ends an interrupted task.
 
-For clients, createClientToolsClient({ fetch }) provides prepare, handleEvent and submitResult for direct submissions. The client entry point has no Express dependency.
+For clients, createClientToolsClient({ fetch }) provides prepare, handleEvent and submitResults for direct submissions. The client entry point has no Express dependency.
 
 ## Promise semantics
 
@@ -46,7 +46,7 @@ Use optional boolean properties with explicit validation and defaults only for m
 
 1. Advertise the URI. Check requested extensions and call [addActivatedExtension](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/context.ts) before response headers are committed. At admission validate every activated delta before opening SSE. In the [standard request context](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/agent_execution/request_context.ts) use the optional task object to identify existing tasks. The resolved userMessage.taskId can be populated even on creation. After the official handoff call register once per authorized RequestContext. It atomically publishes a fresh map for each accepted delta. Each snapshot retains its map and exposes definitionMessageId on its definitions.
 2. After publishing the initial task, reserve the call before invoking eventBus.publish(AgentEvent.statusUpdate(...)). The [bus](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/events/execution_event_bus.ts) returns void. Normal return indicates local handoff only. A synchronous exception before handoff clears unsettled provisional state. Keep listening for submissions independently of the execute Promise.
-3. Use shared authentication and bounded JSON parsing before the method middleware. Pass ordinary methods to the [official handler](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/transports/jsonrpc/jsonrpc_transport_handler.ts). Route only `ClientTools.SubmitResult` locally. Apply the same activation, tenant routing and task authorization policies before accessing outcomes. Validate the payload, settle once and acknowledge with the matching request ID. A failed tool still yields RPC success.
+3. Use shared authentication and bounded JSON parsing before the method middleware. Pass ordinary methods to the [official handler](https://github.com/a2aproject/a2a-js/blob/v1.3.0/src/server/transports/jsonrpc/jsonrpc_transport_handler.ts). Route only `ClientTools.SubmitResults` locally. Apply the same activation, tenant routing and task authorization policies before accessing outcomes. Validate the payload, settle once and acknowledge with the matching request ID. A failed tool still yields RPC success.
 4. Settle each call once before yielding control to asynchronous work. Clear timers and notify observers. Retain outcomes for repeated reads. Use a single budget for group waits, check current readiness first, and remove listeners after any, all, expiry or local abort. An AbortSignal stops its caller's wait. Only the tool deadline or task lifetime ends the pending operation in the absence of a callback.
 
 ## Client integration
@@ -61,3 +61,5 @@ Use an injected fetch function for the callback POST. The concrete transport has
 
 Run TT, TG as client and GT as server, plus S01–S06. Use controlled handler release to detect accidental Promise adoption in W02. Verify that W03 omits result, W05 preserves null and S02 removes stale wait listeners. Test the middleware with both ordinary streamed requests and independent callback requests.
 
+
+Use `await client.submitResults({taskId, results})` for one POST. It returns rejected indexes and throws on request failure. The local submitResult convenience function sends one entry using the same method and throws SubmissionRejected if that entry is rejected.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -34,13 +35,25 @@ type rpcError struct {
 
 func (e *rpcError) Error() string { return e.Message }
 
-type submission struct {
-	Tenant string          `json:"tenant,omitempty"`
-	TaskID a2a.TaskID      `json:"taskId"`
+// Submission is one independent outcome. A nil Result omits the field.
+// Use json.RawMessage("null") for an explicit JSON null.
+type Submission struct {
 	CallID string          `json:"callId"`
 	Status string          `json:"status"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  json.RawMessage `json:"error,omitempty"`
+}
+
+type submission = Submission
+
+type resultParams[T any] struct {
+	Tenant  string     `json:"tenant,omitempty"`
+	TaskID  a2a.TaskID `json:"taskId"`
+	Results []T        `json:"results"`
+}
+
+type resultAck struct {
+	Rejected []int `json:"rejected"`
 }
 
 type failure struct {
@@ -50,7 +63,7 @@ type failure struct {
 
 const maxRPCBody = 1 << 20
 
-// WrapHandler routes ClientTools.SubmitResult on the same JSON-RPC endpoint.
+// WrapHandler routes ClientTools.SubmitResults on the same JSON-RPC endpoint.
 // Install it inside the host's HTTP authentication middleware. The router
 // buffers the envelope. Apply the host's body limit with http.MaxBytesHandler.
 func (s *Server) WrapHandler(next http.Handler) http.Handler {
@@ -92,9 +105,6 @@ func validID(id json.RawMessage) bool {
 func writeRPC(w http.ResponseWriter, id json.RawMessage, problem *rpcError) {
 	w.Header().Set("Content-Type", "application/json")
 	response := rpcResponse{JSONRPC: "2.0", ID: id, Error: problem}
-	if problem == nil {
-		response.Result = json.RawMessage(`{}`)
-	}
 	_ = json.NewEncoder(w).Encode(response)
 }
 
@@ -122,8 +132,8 @@ func (s *Server) submitHTTP(w http.ResponseWriter, r *http.Request, request rpcR
 		writeRPC(w, request.ID, &rpcError{-32008, "Client Tools activation is required."})
 		return
 	}
-	var params submission
-	if err := json.Unmarshal(request.Params, &params); err != nil || params.TaskID == "" || params.CallID == "" {
+	var params resultParams[json.RawMessage]
+	if err := json.Unmarshal(request.Params, &params); err != nil || params.TaskID == "" || len(params.Results) == 0 {
 		writeRPC(w, request.ID, errInvalidSubmission)
 		return
 	}
@@ -145,12 +155,32 @@ func (s *Server) submitHTTP(w http.ResponseWriter, r *http.Request, request rpcR
 		return
 	}
 	w.Header().Set(a2a.SvcParamExtensions, URI)
-	writeRPC(w, request.ID, t.submit(params))
+	ack := t.submitResults(params.Results)
+	raw, _ := json.Marshal(ack)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(rpcResponse{JSONRPC: "2.0", ID: request.ID, Result: raw})
+}
+
+func (t *taskScope) submitResults(items []json.RawMessage) resultAck {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ack := resultAck{Rejected: []int{}}
+	for i, raw := range items {
+		var item submission
+		if json.Unmarshal(raw, &item) != nil || item.CallID == "" || t.submitLocked(item) != nil {
+			ack.Rejected = append(ack.Rejected, i)
+		}
+	}
+	return ack
 }
 
 func (t *taskScope) submit(params submission) *rpcError {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.submitLocked(params)
+}
+
+func (t *taskScope) submitLocked(params submission) *rpcError {
 	call := t.calls[params.CallID]
 	if call == nil || t.closed {
 		return errInvalidSubmission
@@ -163,7 +193,7 @@ func (t *taskScope) submit(params submission) *rpcError {
 		return errInvalidSubmission
 	}
 	if call.applied != nil {
-		if call.applied.Status == params.Status && equalJSON(call.applied.Result, params.Result) && equalJSON(call.applied.Error, params.Error) {
+		if call.applied.sameOutcome(params) {
 			return nil
 		}
 		return errInvalidSubmission
@@ -191,13 +221,24 @@ func (p submission) outcome(def Definition) (Result, error) {
 	return Result{}, errors.New("invalid result fields")
 }
 
-func equalJSON(a, b json.RawMessage) bool {
-	if len(a) == 0 || len(b) == 0 {
-		return len(a) == len(b)
-	}
-	var aa, bb bytes.Buffer
-	if json.Compact(&aa, a) != nil || json.Compact(&bb, b) != nil {
+func (p Submission) sameOutcome(other Submission) bool {
+	if p.Status != other.Status {
 		return false
 	}
-	return bytes.Equal(aa.Bytes(), bb.Bytes())
+	if p.Status == "failed" {
+		var a, b failure
+		return json.Unmarshal(p.Error, &a) == nil && json.Unmarshal(other.Error, &b) == nil && a == b
+	}
+	if bytes.Equal(p.Result, other.Result) {
+		return true
+	}
+	// Preserve numeric precision and ignore object member order on retry.
+	decode := func(raw json.RawMessage) any {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var v any
+		_ = dec.Decode(&v) // already validated by the transport
+		return v
+	}
+	return len(p.Result) > 0 && len(other.Result) > 0 && reflect.DeepEqual(decode(p.Result), decode(other.Result))
 }

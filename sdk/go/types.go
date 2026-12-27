@@ -14,7 +14,7 @@ import (
 )
 
 const URI = "https://mashiike.github.io/experimental-ext-client-tools/v1"
-const SubmitMethod = "ClientTools.SubmitResult"
+const SubmitMethod = "ClientTools.SubmitResults"
 
 func Extension() *a2a.AgentExtension {
 	return &a2a.AgentExtension{URI: URI, Description: "Invoke tools provided by the initiating client."}

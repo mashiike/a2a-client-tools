@@ -2,7 +2,7 @@
 
 **Language-independent draft · Reference SDKs**
 
-This document defines what an application can do with either SDK and what it can observe. The [extension](../docs/v1/index.md) defines all peer communication. Names of local operations below describe capabilities. Each language chooses its own API. A caller can use every capability without an LLM.
+This document defines what an application can do with either SDK and what it can observe. The [extension](../docs/v0/index.md) defines all peer communication. Names of local operations below describe capabilities. Each language chooses its own API. A caller can use every capability without an LLM.
 
 ## 1. Client capabilities
 

@@ -1,6 +1,6 @@
-# Client Tools v1 interoperability test plan
+# Client Tools v0 interoperability test plan
 
-**Design only.** The [extension](../docs/v1/index.md) defines the wire contract. The [SDK contract](../sdk/specification.md) defines the local assertions. A third-party implementation can meet the wire contract without exposing either reference API.
+**Design only.** The [extension](../docs/v0/index.md) defines the wire contract. The [SDK contract](../sdk/specification.md) defines the local assertions. A third-party implementation can meet the wire contract without exposing either reference API.
 
 ## Scope of each assertion
 

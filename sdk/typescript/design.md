@@ -1,7 +1,7 @@
 # TypeScript reference SDK design
 
 **Reference API · Node.js 20+ reference runner · @a2a-js/sdk v1.3.0**  
-[Extension](../../docs/v1/index.md) · [SDK contract](../specification.md) · [Conformance](../../conformance/README.md)
+[Extension](../../docs/v0/index.md) · [SDK contract](../specification.md) · [Conformance](../../conformance/README.md)
 
 Expose shared types, client helpers and server integration separately. Keep Express and Node-specific imports out of the client entry point. Both roles run in Node for interoperability tests. Applications can supply a browser fetch implementation.
 

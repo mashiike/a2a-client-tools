@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: verify-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   verify:
@@ -84,6 +84,45 @@ jobs:
       - name: Check landing page and protocol output
         run: |
           test -s _site/index.html
-          test -s _site/v1/index.html
-          grep -Fq 'ClientTools.SubmitResults' _site/v1/index.html
-          grep -Fq 'https://mashiike.github.io/experimental-ext-client-tools/v1' _site/v1/index.html
+          test -s _site/v0/index.html
+          grep -Fq 'ClientTools.SubmitResults' _site/v0/index.html
+          grep -Fq 'https://mashiike.github.io/experimental-ext-client-tools/v0' _site/v0/index.html
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name == 'push'
+        with:
+          path: _site
+
+  tagpr:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [verify, docs]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+    outputs:
+      tag: ${{ steps.tagpr.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: Songmu/tagpr@73186501bab29a71f1a712b7b2268ee84ba29ed4 # v1.22.1
+        id: tagpr
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  pages:
+    needs: [tagpr, docs]
+    if: needs.tagpr.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

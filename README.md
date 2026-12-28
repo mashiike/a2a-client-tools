@@ -2,7 +2,7 @@
 
 An independent draft extension for A2A 1.0 with experimental Go and TypeScript reference implementations. A client offers local tools when creating a task and can update individual tools on accepted follow-ups. The server requests a call through a WORKING event. When the call needs a reply, the client posts it to the same JSON-RPC endpoint.
 
-[Run the four example pairings](examples/README.md) · [Protocol](docs/v1/index.md) · [SDK behavior](sdk/specification.md) · [Test plan](conformance/README.md)
+[Run the four example pairings](examples/README.md) · [Protocol](docs/v0/index.md) · [SDK behavior](sdk/specification.md) · [Test plan](conformance/README.md)
 
 | Language | SDK | Server | Client |
 | --- | --- | --- | --- |
@@ -20,3 +20,19 @@ The examples use loopback HTTP and in-memory task state. They assume a single tr
 The language-specific design notes record proposals. For current method signatures see the runnable examples. This project is independent of the A2A maintainers.
 
 [Apache License 2.0](LICENSE)
+
+## Releases and GitHub Pages
+
+Client Tools starts at `/v0` on A2A 1.0. Release tags such as `v0.0.1` identify
+repository snapshots. Compatible releases keep the same extension URI.
+Breaking changes require a new URI under [A2A §4.6.3](https://a2a-protocol.org/latest/specification/#463-extension-versioning-and-compatibility).
+
+Before merging a release PR, enable **Allow GitHub Actions to create and approve
+pull requests** in Actions settings and select **GitHub Actions** as the Pages
+source. Review the publication checklist in [AGENTS.md](AGENTS.md).
+
+After checks pass on main, [tagpr](https://github.com/Songmu/tagpr) maintains
+a release PR. The default first patch is `v0.0.1`. Apply `tagpr:minor` to
+the release PR for `v0.1.0`. Merging the release PR creates a tag and GitHub
+Release. Only a run that creates a tag deploys the checked Pages build from
+`docs/`. If deployment fails, rerun the failed Pages job in that run.

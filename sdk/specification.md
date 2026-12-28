@@ -34,7 +34,7 @@ The harness decides how to schedule calls, manage threads and run inference. For
 
 Validate arguments before dispatch. Validation or dispatch failure produces an error without a usable promise. Successful dispatch alone does not establish execution success.
 
-Clients can submit a nonempty list for one task and identify the rejected entries by position. Automatic handlers may send one ready outcome at a time. A rejected entry must not trigger retries of accepted neighbors. A valid failed outcome is an accepted submission. Distinguish per-entry rejection from a request-level failure.
+Clients can submit a nonempty list for one task and receive each rejected position and its reason (`invalid` or `unavailable`). Automatic handlers may send one ready outcome at a time. A rejected entry must not trigger retries of accepted neighbors. A valid failure code is an accepted outcome. Keep handler messages local. Expose the rejection reason for a single submission too. Distinguish per-entry rejection from a request-level failure.
 
 ## 3. Completion and lifetime
 
@@ -45,6 +45,8 @@ Clients can submit a nonempty list for one task and identify the rejected entrie
 - Distinguish dispatch failure, client failure and tool expiry. Closing the task releases outstanding waits and makes its definitions unavailable to subsequent tasks. An interrupted execution can leave the task open.
 
 ## 4. Tool invocation results
+
+The following statuses are local SDK values. On the wire a successful completion-only reply carries `result: null`. The SDK removes the value only for completion-only calls.
 
 The server SDK returns the following results to its caller. The client sends the callback defined by the extension and never needs to construct these SDK results.
 

@@ -76,14 +76,14 @@ test("S05 replays no handler while retrying an ambiguous acknowledgement", { tim
   await ack;
   assert.equal(handled, 1);
   assert.deepEqual(attempts.map(request => request.params), Array.from({ length: 2 }, () => ({
-    taskId: "t1", tenant: "t", results: [{ callId: "call-1", status: "completed", result: null }]
+    taskId: "t1", tenant: "t", results: [{ callId: "call-1", result: null }]
   })));
   assert.notEqual(attempts[0]?.id, attempts[1]?.id);
   session.stop();
   readOnly.stop();
 });
 
-test("completion-only omits result, failed execution is sanitized and fire-and-forget reports locally", { timeout: 2000 }, async () => {
+test("completion-only sends null, failed execution is sanitized and fire-and-forget reports locally", { timeout: 2000 }, async () => {
   for (const mode of ["completed", "failed", "local-only"]) {
     let finished: () => void = () => {};
     const done = new Promise<void>(resolve => { finished = resolve; });
@@ -117,10 +117,10 @@ test("completion-only omits result, failed execution is sanitized and fire-and-f
       assert.deepEqual(errors, ["Denied"]);
     } else if (mode === "failed") {
       assert.deepEqual(callbacks, [{
-        taskId: "t1", results: [{ callId: "call-1", status: "failed", error: { code: "DENIED", message: "Denied" } }]
+        taskId: "t1", results: [{ callId: "call-1", error: "DENIED" }]
       }]);
     } else {
-      assert.deepEqual(callbacks, [{ taskId: "t1", results: [{ callId: "call-1", status: "completed" }] }]);
+      assert.deepEqual(callbacks, [{ taskId: "t1", results: [{ callId: "call-1", result: null }] }]);
     }
     session.stop();
   }
@@ -177,10 +177,11 @@ test("mixed parts dispatch independently and replay is deduplicated per call", (
 
 test("submitResults preserves zero-based rejection indexes and checks the ACK", async () => {
   const params = { taskId: "t", results: [
-    { callId: "a", status: "completed", result: null },
-    { callId: "b", status: "completed" }
+    { callId: "a", result: null },
+    { callId: "b", result: null }
   ] } as const;
-  let rejected = [1];
+  const valid = [{ index: 1, reason: "invalid" }];
+  let rejected: unknown = valid;
   const client = createClientToolsClient({
     endpoint: "https://example.invalid",
     fetch: async (_, init) => {
@@ -190,9 +191,24 @@ test("submitResults preserves zero-based rejection indexes and checks the ACK", 
       return Response.json({ jsonrpc: "2.0", id: request.id, result: { rejected } });
     }
   });
-  assert.deepEqual(await client.submitResults(params), [1]);
-  for (const invalid of [[2], [0, 0], [1, 0], [-1]]) {
+  assert.deepEqual(await client.submitResults(params), valid);
+  const at = (index: number) => ({ index, reason: "unavailable" });
+  for (const invalid of [[1], [at(2)], [at(0), at(0)], [at(1), at(0)], [at(-1)], [{ reason: "invalid" }], [{ index: 0, reason: "other" }]]) {
     rejected = invalid;
     await assert.rejects(client.submitResults(params));
+  }
+});
+
+test("single submission exposes the rejection reason", async () => {
+  for (const reason of ["invalid", "unavailable"]) {
+    const client = createClientToolsClient({
+      endpoint: "https://example.invalid",
+      fetch: async (_, init) => {
+        const { id } = JSON.parse(String(init?.body));
+        return Response.json({ jsonrpc: "2.0", id, result: { rejected: [{ index: 0, reason }] } });
+      }
+    });
+    await assert.rejects(client.submitResult({ taskId: "t", callId: "c", error: "DENIED" }),
+      { name: "SubmissionRejected", reason });
   }
 });

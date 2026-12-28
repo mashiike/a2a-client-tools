@@ -41,10 +41,12 @@ Append `--update` to either client command. The server asks for confirmation (IN
 
 | Tool | Flags (returnsResult, blocking) | Server sees | Callback |
 | --- | --- | --- | --- |
-| timer | true, false | A pending receipt, then a value via await_tool_calls | completed with 7 |
+| timer | true, false | A pending receipt, then a value via await_tool_calls | `result: 7` |
 | toast | false, false | dispatched | none |
-| animation | false, true | completed | completed without a value |
-| size | true, true (defaults) | completed with a value | completed with 7 |
+| animation | false, true | completed | `result: null` |
+| size | true, true (defaults) | completed with a value | `result: 7` |
+
+A tool failure sends a code such as `"error": "DENIED"`. The clients log `invalid` or `unavailable` when the server rejects an entry.
 
 The client receives timer first. The server continues with the other tools before it reads the stored timer outcome. Timer completion and other callbacks may arrive in different orders.
 

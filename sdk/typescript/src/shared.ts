@@ -40,9 +40,10 @@ export type AwaitResult = { results: CallSnapshot[] } | Failed;
 
 export type Submission = { taskId: string; tenant?: string } & ResultEntry;
 export type SubmitResultsParams = { taskId: string; tenant?: string; results: readonly ResultEntry[] };
+export type Rejection = { index: number; reason: "invalid" | "unavailable" };
 export type ResultEntry = { callId: string } & (
-  { status: "completed"; result?: Json } |
-  { status: "failed"; error: { code: string; message: string } }
+  { result: Json; error?: never } |
+  { error: string; result?: never }
 );
 
 export const awaitToolCallsDefinition = {

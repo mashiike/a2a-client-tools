@@ -37,11 +37,10 @@ type rpcError struct {
 
 func (e *rpcError) Error() string { return e.Message }
 
-// Submission is one independent outcome. A nil Result omits the field.
-// Use json.RawMessage("null") for an explicit JSON null.
+// Submission is one independent outcome. Set Result to JSON (including null) or Error to a JSON-encoded nonempty code string.
+// Use json.RawMessage("null") for completion only or a JSON null.
 type Submission struct {
 	CallID string          `json:"callId"`
-	Status string          `json:"status"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  json.RawMessage `json:"error,omitempty"`
 }
@@ -54,13 +53,16 @@ type resultParams[T any] struct {
 	Results []T        `json:"results"`
 }
 
-type resultAck struct {
-	Rejected []int `json:"rejected"`
+// Rejection identifies an invalid or unavailable entry in the submitted array.
+type Rejection struct {
+	Index  int    `json:"index"`
+	Reason string `json:"reason"`
 }
 
-type failure struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+func (r Rejection) Error() string { return "client tool outcome rejected: " + r.Reason }
+
+type resultAck struct {
+	Rejected []Rejection `json:"rejected"`
 }
 
 const maxRPCBody = 1 << 20
@@ -209,11 +211,19 @@ func (s *Server) submitHTTP(w http.ResponseWriter, r *http.Request, request rpcR
 func (t *taskScope) submitResults(items []json.RawMessage) resultAck {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ack := resultAck{Rejected: []int{}}
+	ack := resultAck{Rejected: []Rejection{}}
 	for i, raw := range items {
 		var item submission
-		if json.Unmarshal(raw, &item) != nil || item.CallID == "" || t.submitLocked(item) != nil {
-			ack.Rejected = append(ack.Rejected, i)
+		problem := errInvalidSubmission
+		if json.Unmarshal(raw, &item) == nil && item.CallID != "" {
+			problem = t.submitLocked(item)
+		}
+		if problem != nil {
+			reason := "invalid"
+			if problem == errUnavailable {
+				reason = "unavailable"
+			}
+			ack.Rejected = append(ack.Rejected, Rejection{i, reason})
 		}
 	}
 	return ack
@@ -225,10 +235,12 @@ func (t *taskScope) submit(params submission) *rpcError {
 	return t.submitLocked(params)
 }
 
+var errUnavailable = &rpcError{-32602, "Unavailable"}
+
 func (t *taskScope) submitLocked(params submission) *rpcError {
 	call := t.calls[params.CallID]
 	if call == nil || t.closed {
-		return errInvalidSubmission
+		return errUnavailable
 	}
 	if call.result.Status == "pending" && !time.Now().Before(call.deadline) {
 		t.expire(call)
@@ -241,10 +253,10 @@ func (t *taskScope) submitLocked(params submission) *rpcError {
 		if call.applied.sameOutcome(params) {
 			return nil
 		}
-		return errInvalidSubmission
+		return errUnavailable
 	}
 	if call.result.Status != "pending" {
-		return errInvalidSubmission
+		return errUnavailable
 	}
 	call.applied = &params
 	t.settle(call, result)
@@ -252,26 +264,25 @@ func (t *taskScope) submitLocked(params submission) *rpcError {
 }
 
 func (p submission) outcome(def Definition) (Result, error) {
-	switch p.Status {
-	case "completed":
-		if len(p.Error) == 0 && def.returnsResult() == (len(p.Result) != 0) {
+	// RawMessage preserves the distinction between an omitted result and JSON null.
+	if len(p.Result) > 0 && len(p.Error) == 0 {
+		if def.returnsResult() {
 			return Result{Status: "completed", Value: p.Result}, nil
 		}
-	case "failed":
-		var failure failure
-		if len(p.Result) == 0 && json.Unmarshal(p.Error, &failure) == nil && failure.Code != "" && failure.Message != "" {
-			return failed("Client tool execution failed."), nil
+		if bytes.Equal(p.Result, []byte("null")) {
+			return Result{Status: "completed"}, nil
 		}
+	}
+	var f string
+	if len(p.Result) == 0 && json.Unmarshal(p.Error, &f) == nil && f != "" {
+		return failed("Client tool execution failed."), nil
 	}
 	return Result{}, errors.New("invalid result fields")
 }
 
 func (p Submission) sameOutcome(other Submission) bool {
-	if p.Status != other.Status {
-		return false
-	}
-	if p.Status == "failed" {
-		var a, b failure
+	if len(p.Error) > 0 || len(other.Error) > 0 {
+		var a, b string
 		return json.Unmarshal(p.Error, &a) == nil && json.Unmarshal(other.Error, &b) == nil && a == b
 	}
 	if bytes.Equal(p.Result, other.Result) {

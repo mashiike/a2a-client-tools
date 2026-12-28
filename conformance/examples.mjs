@@ -96,8 +96,8 @@ function observe(endpoint, updating) {
       assert.equal(params.taskId, task.id);
       const name = calls.get(item.callId);
       assert.ok(["animation","size","timer"].includes(name));
-      assert.equal(item.status, "completed");
-      if (name === "animation") assert.ok(!("result" in item));
+      assert.ok(!("status" in item));
+      if (name === "animation") assert.equal(item.result, null);
       else assert.equal(item.result, 7);
       trace.push("←" + name);
       replies.push(name);
@@ -137,10 +137,15 @@ function observe(endpoint, updating) {
       if (multipart) await timerReplayed; // Keep the task open until both retries finish.
       const toastId = [...calls].find(([, name]) => name === "toast")?.[0];
       assert.ok(toastId);
-      const forbidden = await probe("forbidden", { taskId: task.id, results: [{ callId: toastId, status: "completed" }] });
-      assert.deepEqual(forbidden.result, { rejected: [0] });
+      const forbidden = await probe("forbidden", { taskId: task.id, results: [{ callId: toastId, result: null }] });
+      assert.deepEqual(forbidden.result, { rejected: [{ index: 0, reason: "unavailable" }] });
+      const invalidCodes = ["", null, { code: "DENIED", message: "Denied" }];
+      const invalid = await probe("invalid-codes", {
+        taskId: task.id, results: invalidCodes.map(error => ({ callId: item.callId, error }))
+      });
+      assert.deepEqual(invalid.result, { rejected: invalidCodes.map((_, index) => ({ index, reason: "invalid" })) });
       const { result, ...missing } = item;
-      assert.deepEqual((await probe("missing", { taskId: task.id, results: [missing] })).result, { rejected: [0] });
+      assert.deepEqual((await probe("missing", { taskId: task.id, results: [missing] })).result, { rejected: [{ index: 0, reason: "invalid" }] });
     }
     if (!streaming && calls.get(item.callId) === "animation") {
       for (const results of [[], null, {}]) {
@@ -153,7 +158,11 @@ function observe(endpoint, updating) {
         const timer = await timerEntry;
         const results = [timer, {}, item, { ...timer, result: 8 }, null, item];
         const mixed = await probe("mixed", { taskId: task.id, results });
-        assert.deepEqual(mixed.result, { rejected: [1, 3, 4] });
+        assert.deepEqual(mixed.result, { rejected: [
+          { index: 1, reason: "invalid" },
+          { index: 3, reason: "unavailable" },
+          { index: 4, reason: "invalid" }
+        ] });
       }
     }
     const upstream = await fetch(endpoint, { method: "POST", headers, body, signal: AbortSignal.timeout(12000) });
@@ -170,10 +179,10 @@ function observe(endpoint, updating) {
       if (calls.get(item.callId) === "animation") {
         assert.deepEqual((await probe("duplicate", params)).result, { rejected: [] });
         const conflict = await probe("conflict", {
-          taskId: params.taskId, results: [{ callId: item.callId, status: "failed",
-          error: {code: "DENIED", message: "Denied"} }]
+          taskId: params.taskId, results: [{ callId: item.callId,
+          error: "DENIED" }]
         });
-        assert.deepEqual(conflict.result, { rejected: [0] });
+        assert.deepEqual(conflict.result, { rejected: [{ index: 0, reason: "unavailable" }] });
         checkedReplay();
       }
       if (calls.get(item.callId) === "timer") timerAck();

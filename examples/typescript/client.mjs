@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { SendMessageRequest, TaskState } from "@a2a-js/sdk";
 import { ClientFactory, JsonRpcTransportFactory } from "@a2a-js/sdk/client";
-import { createClientToolsClient } from "@experimental-ext-client-tools/sdk/client";
+import { createClientToolsClient, SubmissionRejected } from "@experimental-ext-client-tools/sdk/client";
 import { makeCard } from "./card.mjs";
 
 const endpoint = process.argv[2] ?? "http://127.0.0.1:8080/a2a";
@@ -27,7 +27,13 @@ function localTool(name, description, flags, run) {
 }
 
 const errors = [];
-const tools = createClientToolsClient({ endpoint, onError: error => errors.push(error) });
+const tools = createClientToolsClient({
+  endpoint,
+  onError(error, call) {
+    if (error instanceof SubmissionRejected && error.reason) console.error(call.name, error.reason);
+    errors.push(error);
+  }
+});
 const client = await new ClientFactory({ transports: [new JsonRpcTransportFactory()] })
   .createFromAgentCard(makeCard(endpoint));
 const request = SendMessageRequest.fromJSON({

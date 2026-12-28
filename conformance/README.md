@@ -38,9 +38,9 @@ The last column is a server SDK observation. Never expect these receipts on the 
 | ID | returnsResult | blocking | Successful callback | Caller observation |
 | --- | --- | --- | --- | --- |
 | W01 | false | false | No POST, including after release | dispatched before release |
-| W02 | true | false | completed with result | pending before release, then await returns the value |
-| W03 | false | true | completed without result | waits, then completed without result |
-| W04 | true | true | completed with result | waits, then completed with the value |
+| W02 | true | false | `result` | pending before release, then await returns the value |
+| W03 | false | true | `result: null` | waits, then completed without result |
+| W04 | true | true | `result` | waits, then completed with the value |
 
 For W01/W02 release after observing the receipt. For W03/W04 verify the call is waiting at the barrier, then release it independently. Repeat W04 with both flags omitted. Explicit false must survive serialization.
 
@@ -48,16 +48,16 @@ For W01/W02 release after observing the receipt. For W03/W04 verify the call is 
 
 | ID | Stimulus | Expected observation |
 | --- | --- | --- |
-| W05 | Repeat W04 with JSON null. Submit a missing result first through the test driver. | Missing result is rejected by index and leaves the call open. Explicit null succeeds. |
-| W06 | Fail each mode at the barrier. | W01 sends nothing. Others send failed with code and message, no result. RPC succeeds. SDK reports failed directly or on await. |
+| W05 | Repeat W04 with JSON null. Submit a missing result first through the test driver. | Missing result is rejected as `invalid` and leaves the call open. Explicit null succeeds. |
+| W06 | Fail each mode at the barrier. | W01 sends nothing. Others send `error` as a nonempty code string, no result. RPC succeeds. SDK reports failed directly or on await. |
 | W07 | Start two W02 calls with values A and B. Release B first. | Distinct call IDs. B resolves while A is pending. Each retains its own value. |
-| W08 | Resubmit an accepted outcome, then send a different result for the same call. | No second settlement. Conflict is rejected by index. Reference servers acknowledge identical retries while retained. |
+| W08 | Resubmit an accepted outcome, then send a different result for the same call. | No second settlement. Conflict is rejected as `unavailable`. Reference servers acknowledge identical retries while retained. |
 | W09 | Hold W04 past a configured server deadline, observe expiry, then send the late callback before task completion. | SDK returns timeout. Late submission is rejected and cannot change the outcome. |
 | W10 | Offer A and B from m1. Replace B and add C from m2. Remove B from m3. Replay m2. Try a mixed valid/invalid delta. | A retains m1, C retains m2, B stays absent. Invalid params (-32602) changes nothing. Older selected calls identify their original source. |
 | W11 | Submit duplicate names in the initial catalog or an invalid initial schema. Separately submit a callback for W01. | Invalid catalog yields -32602. Ineligible callback is rejected by index. Neither changes state. |
 | W12 | Use a selected interface with tenant t. Include ordinary progress before the call. | Both requests carry params.tenant t. Progress triggers no handler. Only the invocation runs. |
 | W13 | Combine timer, toast and animation with text and unrelated data in one WORKING message. Include different definition sources on resume. | All three calls run once. Timer and animation have independent outcomes. Toast has none. Other parts trigger no tools. |
-| W14 | Submit two valid outcomes mixed with malformed entries, a conflicting repeat and an identical repeat. Try empty results separately. | Only invalid and conflicting indexes are rejected. Both calls settle once. Empty results yields -32602. |
+| W14 | Submit two valid outcomes mixed with malformed entries, a conflicting repeat and an identical repeat. Try empty results separately. | Malformed entries return `invalid` and conflicts return `unavailable`, each with its original index. Both calls settle once. Empty results yields -32602. |
 
 Run `node conformance/examples.mjs --multipart` after building the examples. The HTTP observer combines three real invocation updates into one message for the client. It also groups two real results and exercises partial acceptance and replay. The example servers themselves send individual events.
 

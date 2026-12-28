@@ -65,7 +65,13 @@ func main() {
 		initial = append(initial, clienttools.Tool{Definition: clienttools.Definition{Name: "obsolete", InputSchema: schema}, Handle: initial[1].Handle})
 	}
 	client, err := clienttools.NewClient(ctx, a2a.NewAgentInterface(os.Args[1], a2a.TransportProtocolJSONRPC), initial, clienttools.ClientOptions{
-		OnError: func(call clienttools.Call, err error) { log.Printf("%s: %v", call.Name, err) },
+		OnError: func(call clienttools.Call, err error) {
+			if rejection, ok := err.(clienttools.Rejection); ok {
+				log.Printf("%s: %s", call.Name, rejection.Reason)
+				return
+			}
+			log.Printf("%s: %v", call.Name, err)
+		},
 	})
 	if err != nil {
 		log.Fatal(err)

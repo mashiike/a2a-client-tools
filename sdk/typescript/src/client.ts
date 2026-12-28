@@ -4,7 +4,7 @@ import {
 } from "@a2a-js/sdk/client";
 import {
   compileDelta, type Deletion, type RegisteredTool, expectsCallback, EXTENSION_URI, isJson, isNonempty, isObject, SUBMIT_METHOD,
-  type JsonObject, type Submission, type SubmitResultsParams, type ToolCall, type ToolDefinition
+  type JsonObject, type Submission, type SubmitResultsParams, type ToolCall, type ToolDefinition, type Rejection
 } from "./shared.js";
 
 export interface LocalTool {
@@ -44,7 +44,7 @@ export class ToolExecutionError extends Error {
 }
 
 export class SubmissionRejected extends Error {
-  constructor(readonly code: number | undefined) {
+  constructor(readonly code: number | undefined, readonly reason?: Rejection["reason"]) {
     super("The agent rejected the tool callback.");
     this.name = "SubmissionRejected";
   }
@@ -137,10 +137,10 @@ export function createClientToolsClient(options: ClientOptions) {
   async function submitResult(submission: Submission, optionsForCall: { headers?: HeadersInit; signal?: AbortSignal } = {}): Promise<void> {
     const { taskId, tenant, ...item } = submission;
     const rejected = await submitResults({ taskId, ...(tenant === undefined ? {} : { tenant }), results: [item] }, optionsForCall);
-    if (rejected.length) throw new SubmissionRejected(undefined);
+    if (rejected.length) throw new SubmissionRejected(undefined, rejected[0]!.reason);
   }
 
-  async function submitResults(submission: SubmitResultsParams, optionsForCall: { headers?: HeadersInit; signal?: AbortSignal } = {}): Promise<number[]> {
+  async function submitResults(submission: SubmitResultsParams, optionsForCall: { headers?: HeadersInit; signal?: AbortSignal } = {}): Promise<Rejection[]> {
     if (!submission.taskId || !submission.results.length) throw new TypeError("Expected a task and nonempty results.");
     const id = globalThis.crypto.randomUUID();
     const headers = requestHeaders(optionsForCall.headers);
@@ -167,9 +167,12 @@ export function createClientToolsClient(options: ClientOptions) {
         throw new SubmissionRejected(body.error.code as number);
       }
       if (response.ok && !Object.hasOwn(body, "error") && isObject(body.result)) {
-        const indexes = body.result.rejected;
-        if (Array.isArray(indexes) && indexes.every((n, i) => Number.isInteger(n) &&
-            n >= 0 && n < submission.results.length && (!i || n > indexes[i - 1]))) return indexes;
+        const rejected = body.result.rejected;
+        if (Array.isArray(rejected) && rejected.every((item, i) =>
+            isObject(item) && typeof item.index === "number" && Number.isInteger(item.index) &&
+            item.index >= 0 && item.index < submission.results.length &&
+            (!i || item.index > rejected[i - 1].index) &&
+            (item.reason === "invalid" || item.reason === "unavailable"))) return rejected;
       }
     }
     if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
@@ -238,11 +241,9 @@ export function createClientToolsClient(options: ClientOptions) {
         }
         controller.signal.throwIfAborted();
         const result = await handler.handle(structuredClone(call), controller.signal);
-        submission = { ...key, status: "completed" };
-        if (tool.returnsResult !== false) {
-          if (!isJson(result)) throw new ToolExecutionError("INVALID_RESULT", "Tool returned a non-JSON result.");
-          submission.result = structuredClone(result);
-        }
+        const value = tool.returnsResult === false ? null : result;
+        if (!isJson(value)) throw new ToolExecutionError("INVALID_RESULT", "Tool returned a non-JSON result.");
+        submission = { ...key, result: structuredClone(value) };
       } catch (error) {
         if (controller.signal.aborted) return;
         const failure = callbackFailure(error);
@@ -250,7 +251,7 @@ export function createClientToolsClient(options: ClientOptions) {
           report(new ToolExecutionError(failure.code, failure.message), call);
           return;
         }
-        submission = { ...key, status: "failed", error: failure };
+        submission = { ...key, error: failure.code };
       }
       if (!callback) return;
 

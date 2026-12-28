@@ -96,9 +96,9 @@ def run(endpoint, mode):
     assert states[-1] == terminal, (states, client.errors)
     assert sorted(called) == ["animation", "size", "timer", "toast"], called
     replies = {calls[p["callId"]]: p for p in client.submissions}
-    assert "toast" not in replies and "result" not in replies["animation"]
+    assert "toast" not in replies and replies["animation"]["result"] is None
     if mode == "failure":
-        assert replies["size"]["status"] == "failed"
+        assert replies["size"]["error"] == "TOOL_ERROR" and "result" not in replies["size"]
     elif mode == "null":
         assert replies["size"]["result"] is None
     else:

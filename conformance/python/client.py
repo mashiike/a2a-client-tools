@@ -116,7 +116,7 @@ class Client:
         try:
             args = call.get('arguments')
             if not isinstance(args, dict) or not validator.is_valid(args):
-                params.update(status='failed', error=dict(code='INVALID_ARGUMENTS', message='Invalid arguments'))
+                params['error'] = 'INVALID_ARGUMENTS'
             elif handler is None:
                 raise PermissionError
             else:
@@ -124,19 +124,22 @@ class Client:
                 if result:
                     json.dumps(value, allow_nan=False).encode()
                     params['result'] = value
-                params['status'] = 'completed'
+                else:
+                    params['result'] = None
         except PermissionError:
-            params.update(status='failed', error=dict(code='DENIED', message='Permission denied'))
+            params['error'] = 'DENIED'
         except Exception:
-            params.update(status='failed', error=dict(code='TOOL_ERROR', message='Tool execution failed'))
+            params['error'] = 'TOOL_ERROR'
         if result or blocking:
             entry = {k: v for k, v in params.items() if k != 'taskId'}
             request = self._request('ClientTools.SubmitResults', dict(taskId=task, results=[entry]))
             self.submissions.append(params)
             response = http.post(self.endpoint, headers={'Accept':'application/json'}, json=request)
             ack = decode(response.json(), request)
-            if isinstance(ack, dict) and ack.get('rejected') == [0]:
-                raise RPCError('Result rejected')
+            if isinstance(ack, dict) and ack.get('rejected') in (
+                [{'index': 0, 'reason': 'invalid'}], [{'index': 0, 'reason': 'unavailable'}]
+            ):
+                raise RPCError('Result rejected: ' + ack['rejected'][0]['reason'])
             if not isinstance(ack, dict) or ack.get('rejected') != []:
                 raise RPCError('Invalid acknowledgement')
             response.raise_for_status()

@@ -11,7 +11,7 @@ import type { Request, RequestHandler } from "express";
 import {
   compileDelta, expectsCallback, EXTENSION_URI, failed, isJson, isNonempty, isObject,
   SUBMIT_METHOD, type AwaitResult, type CallSnapshot, type InvocationResult,
-  type Outcome, type RegisteredTool, type Submission, type ToolDefinition
+  type Outcome, type RegisteredTool, type Submission, type ToolDefinition, type Rejection
 } from "./shared.js";
 
 const DEFAULT_DEADLINE_MS = 30000;
@@ -59,7 +59,7 @@ export interface MiddlewareOptions {
 }
 
 export class SubmissionError extends Error {
-  constructor(readonly code: number, message: string) {
+  constructor(readonly code: number, message: string, readonly reason: Rejection["reason"] = "invalid") {
     super(message);
     this.name = "SubmissionError";
   }
@@ -321,14 +321,14 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
 
   function acceptResults(scope: AuthorizedScope, taskId: string, results: unknown[]) {
     if (!tasks.has(taskKey(scope, taskId)) || !results.length) invalidSubmission("Invalid task or results.");
-    const rejected: number[] = [];
+    const rejected: Rejection[] = [];
     results.forEach((entry, index) => {
       try {
         if (!isObject(entry)) invalidSubmission("Invalid result entry.");
         acceptResult(scope, { ...entry, taskId, tenant: scope.tenant });
       } catch (error) {
         if (!(error instanceof SubmissionError)) throw error;
-        rejected.push(index);
+        rejected.push({ index, reason: error.reason });
       }
     });
     return { rejected };
@@ -341,25 +341,22 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
       invalidSubmission("Invalid tool callback parameters.");
     }
     const call = tasks.get(taskKey(scope, params.taskId))?.calls.get(params.callId);
-    if (!call || !expectsCallback(call.tool.definition)) invalidSubmission("Unknown or ineligible tool call.");
+    if (!call || !expectsCallback(call.tool.definition)) throw new SubmissionError(-32602, "Unknown or ineligible tool call.", "unavailable");
 
     const identity = { taskId: params.taskId, callId: params.callId };
     let submission: Submission;
     let outcome: Outcome;
-    if (params.status === "completed" && !Object.hasOwn(params, "error")) {
-      if (call.tool.definition.returnsResult === false) {
-        if (Object.hasOwn(params, "result")) invalidSubmission("Completion-only callbacks must omit result.");
-        submission = { ...identity, status: "completed" };
-        outcome = { status: "completed" };
-      } else {
-        if (!Object.hasOwn(params, "result") || !isJson(params.result)) invalidSubmission("Expected a JSON result.");
-        const result = structuredClone(params.result);
-        submission = { ...identity, status: "completed", result };
-        outcome = { status: "completed", result };
-      }
-    } else if (params.status === "failed" && !Object.hasOwn(params, "result") &&
-      isObject(params.error) && isNonempty(params.error.code) && isNonempty(params.error.message)) {
-      submission = { ...identity, status: "failed", error: { code: params.error.code, message: params.error.message } };
+    const hasResult = Object.hasOwn(params, "result");
+    const hasError = Object.hasOwn(params, "error");
+    if (hasResult === hasError) invalidSubmission("Expected exactly one of result or error.");
+    if (hasResult && isJson(params.result)) {
+      const completionOnly = call.tool.definition.returnsResult === false;
+      if (completionOnly && params.result !== null) invalidSubmission("Expected null for completion.");
+      const result = structuredClone(params.result);
+      submission = { ...identity, result };
+      outcome = completionOnly ? { status: "completed" } : { status: "completed", result };
+    } else if (hasError && isNonempty(params.error)) {
+      submission = { ...identity, error: params.error };
       outcome = failed("Client tool reported an execution failure.");
     } else {
       invalidSubmission("Invalid tool callback outcome.");
@@ -367,7 +364,7 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
 
     expire(call);
     if (call.accepted && isDeepStrictEqual(call.accepted, submission)) return;
-    if (call.outcome) invalidSubmission("Tool call has already settled.");
+    if (call.outcome) throw new SubmissionError(-32602, "Already settled", "unavailable");
     call.accepted = submission;
     settle(call, outcome);
   }

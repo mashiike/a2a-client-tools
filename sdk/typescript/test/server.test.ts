@@ -55,15 +55,15 @@ async function setup(catalog: ToolDefinition[], maxMs = 1000) {
 
 test("S01 exposes an outcome accepted during dispatch and still returns pending", async () => {
   const { sdk, context, bus, events, submit } = await setup([{ ...base, blocking: false }]);
-  bus.on("event", () => submit(events[0]!.callId, { status: "completed", result: null }));
+  bus.on("event", () => submit(events[0]!.callId, { result: null }));
   const receipt = await sdk.invoke(context, bus, base.name, { value: null });
   assert.deepEqual(receipt, { status: "pending", call_id: events[0]!.callId });
   assert.equal(receipt.status, "pending");
   const args = { call_ids: [receipt.call_id], timeout_ms: 0 };
   const expected = { results: [{ ...receipt, status: "completed", result: null }] };
   assert.deepEqual(await sdk.awaitToolCalls(context, args), expected);
-  submit(receipt.call_id, { status: "completed", result: null });
-  assert.throws(() => submit(receipt.call_id, { status: "completed", result: 13 }), SubmissionError);
+  submit(receipt.call_id, { result: null });
+  assert.throws(() => submit(receipt.call_id, { result: 13 }), SubmissionError);
   assert.deepEqual(await sdk.awaitToolCalls(context, args), expected);
 });
 
@@ -74,7 +74,7 @@ test("S02 validates groups and returns ordered, repeatable any/all snapshots", a
   assert.equal(first.status, "pending");
   assert.equal(second.status, "pending");
   const call_ids = [first.call_id, second.call_id];
-  submit(second.call_id, { status: "failed", error: { code: "DENIED", message: "Denied" } });
+  submit(second.call_id, { error: "DENIED" });
   const any = await sdk.awaitToolCalls(context, { call_ids, mode: "any" });
   assert.ok("results" in any);
   assert.deepEqual(any.results.map(({ call_id, status }) => [call_id, status]), [
@@ -85,7 +85,7 @@ test("S02 validates groups and returns ordered, repeatable any/all snapshots", a
     status: "failed", error: "Unknown or ineligible tool call handle."
   });
   const waiting = sdk.awaitToolCalls(context, { call_ids });
-  submit(first.call_id, { status: "completed", result: "a" });
+  submit(first.call_id, { result: "a" });
   const all = await waiting;
   assert.ok("results" in all);
   assert.deepEqual(all.results[0], { call_id: first.call_id, status: "completed", result: "a" });
@@ -105,7 +105,7 @@ test("S03 aborts one waiter, preserves other waiters, and closes outstanding cal
   const second = sdk.awaitToolCalls(context, args);
   aborter.abort();
   await assert.rejects(first, { name: "AbortError" });
-  submit(receipt.call_id, { status: "completed", result: 7 });
+  submit(receipt.call_id, { result: 7 });
   assert.deepEqual(await second, { results: [{ call_id: receipt.call_id, status: "completed", result: 7 }] });
 
   const blocking = sdk.invoke(context, bus, "blocking", { value: 7 });
@@ -115,7 +115,7 @@ test("S03 aborts one waiter, preserves other waiters, and closes outstanding cal
   assert.ok("status" in await sdk.awaitToolCalls(other, args));
   sdk.closeTask(positiveScope, context.taskId);
   assert.equal((await blocking).status, "failed");
-  assert.throws(() => submit(events[1]!.callId, { status: "completed", result: 7 }), SubmissionError);
+  assert.throws(() => submit(events[1]!.callId, { result: 7 }), SubmissionError);
   assert.deepEqual(sdk.definitions(context), []);
   await sdk.register(context);
   assert.deepEqual(sdk.definitions(context), []);
@@ -149,7 +149,7 @@ test("S04 snapshots survive replacement, deletion and delayed retries", async ()
   assert.deepEqual(sdk.definitions(context).map(t => [t.name, t.definitionMessageId]), [["added", "m2"]]);
   assert.equal((await first.invoke(bus, "probe", { value: 3 })).status, "pending");
   assert.deepEqual(events.map(e => e.definitionMessageId), ["m1", "m2", "m1"]);
-  submit(receipt.call_id, { status: "completed", result: 1 });
+  submit(receipt.call_id, { result: 1 });
   assert.deepEqual(await sdk.awaitToolCalls(context, { call_ids: [receipt.call_id] }),
     { results: [{ call_id: receipt.call_id, status: "completed", result: 1 }] });
   sdk.closeTask(positiveScope, "task");
@@ -174,9 +174,11 @@ test("S06 dispatch failures yield no handle and blocking waits accept callbacks"
     status: "failed", error: "Client tool dispatch failed."
   });
   const invocation = sdk.invoke(context, bus, base.name, { value: 7 });
-  assert.throws(() => submit(events[0]!.callId, { status: "completed", result: null }), SubmissionError);
-  assert.throws(() => submit(events[0]!.callId, { status: "completed" }, { ...positiveScope, owner: "not-owner" }), SubmissionError);
-  submit(events[0]!.callId, { status: "completed" });
+  for (const entry of [{}, {result: false}, {result: null, error: null}, {error: null}]) {
+    assert.throws(() => submit(events[0]!.callId, entry), SubmissionError);
+  }
+  assert.throws(() => submit(events[0]!.callId, { result: null }, { ...positiveScope, owner: "not-owner" }), SubmissionError);
+  submit(events[0]!.callId, { result: null });
   assert.deepEqual(await invocation, { status: "completed" });
 });
 
@@ -193,10 +195,10 @@ test("invalid initial catalogs and arguments fail before dispatch", async () => 
 test("a missing result leaves the call open and expiry rejects late replies", async () => {
   const { sdk, context, bus, events, submit } = await setup([base], 100);
   const invocation = sdk.invoke(context, bus, base.name, { value: 7 });
-  assert.throws(() => submit(events[0]!.callId, { status: "completed" }), { code: -32602 });
+  assert.throws(() => submit(events[0]!.callId, {}), { code: -32602 });
   await delay(110);
   assert.equal((await invocation).status, "timeout");
-  assert.throws(() => submit(events[0]!.callId, { status: "completed", result: 7 }), SubmissionError);
+  assert.throws(() => submit(events[0]!.callId, { result: 7 }), SubmissionError);
 });
 
 test("fire and forget ignores deadlines and rejects any callback", async () => {
@@ -204,7 +206,7 @@ test("fire and forget ignores deadlines and rejects any callback", async () => {
     { ...base, timeoutMs: 1, returnsResult: false, blocking: false }
   ]);
   assert.deepEqual(await sdk.invoke(context, bus, base.name, { value: 7 }), { status: "dispatched" });
-  assert.throws(() => submit(events[0]!.callId, { status: "completed" }), SubmissionError);
+  assert.throws(() => submit(events[0]!.callId, {}), SubmissionError);
 });
 
 test("concurrent registrations preserve independent deltas and isolate inactive sends", async () => {
@@ -222,10 +224,16 @@ test("partial acceptance preserves a valid failure and a replay after deadline",
   const { sdk, context, bus, events } = await setup([{ ...base, blocking: false }], 100);
   await sdk.invoke(context, bus, "probe", { value: 1 });
   await sdk.invoke(context, bus, "probe", { value: 2 });
-  const failed = { callId: events[0]!.callId, status: "failed", error: { code: "X", message: "Denied" } };
-  const success = { callId: events[1]!.callId, status: "completed", result: null };
-  assert.deepEqual(sdk.acceptResults(positiveScope, context.taskId, [failed, null]), { rejected: [1] });
+  const failed = { callId: events[0]!.callId, error: "X" };
+  const success = { callId: events[1]!.callId, result: null };
+  for (const error of ["", null, { code: "X", message: "Denied" }]) {
+    assert.deepEqual(sdk.acceptResults(positiveScope, context.taskId, [{ ...failed, error }]),
+      { rejected: [{ index: 0, reason: "invalid" }] });
+  }
+  assert.deepEqual(sdk.acceptResults(positiveScope, context.taskId, [failed, null]), { rejected: [{ index: 1, reason: "invalid" }] });
+  assert.deepEqual(sdk.acceptResults(positiveScope, context.taskId, [{ ...failed, error: "Y" }]),
+    { rejected: [{ index: 0, reason: "unavailable" }] });
   await delay(120);
-  assert.deepEqual(sdk.acceptResults(positiveScope, context.taskId, [success, failed]), { rejected: [0] });
+  assert.deepEqual(sdk.acceptResults(positiveScope, context.taskId, [success, failed]), { rejected: [{ index: 0, reason: "unavailable" }] });
   sdk.closeTask(positiveScope, context.taskId);
 });

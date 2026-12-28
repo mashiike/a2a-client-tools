@@ -75,7 +75,7 @@ for await (const event of local.sendMessageStream(a2aClient, request, tools)) {
 }
 ```
 
-Omitting `allow` grants permission for calls that match the registered definition. A local handler may throw `ToolExecutionError` with an explicit code and message. Other handler exceptions use a generic failure message. The client retries an ambiguous callback acknowledgement with the same recorded outcome, up to four attempts. The client reports delivery rejection and failures of fire-and-forget tools through `onError`.
+Omitting `allow` grants permission for calls that match the registered definition. A local handler may throw `ToolExecutionError` with an explicit code and message. Only the code is transmitted. Other handler exceptions use a generic failure code. The client retries an ambiguous callback acknowledgement with the same recorded outcome, up to four attempts. The client reports delivery rejection and failures of fire-and-forget tools through `onError`.
 
 For an application that already consumes A2A events, use `prepare` to build the message and get a session with `handleEvent` and `stop`. Pass the prepared message to the official client with `withA2AExtensions(EXTENSION_URI)`. Feed decoded events to the session and call `stop()` when done. Initiating and follow-up sends execute tools by default. Set `execute: false` for a read-only subscriber. Reuse the adapter to keep older handlers available. Pass `[]` to resume unchanged or pass `[replacement, { name: "toast", deleted: true }]` as the tools argument to sendMessageStream. Each call uses the source definition even after a change.
 
@@ -83,4 +83,4 @@ See the [runnable example](../../examples/typescript/README.md) for both sides.
 
 For mixed messages, `session.handleParts(event)` dispatches all eligible calls and returns every recognized call in Part order, including previously seen IDs. The original `session.handleEvent(event)` also dispatches all eligible calls and returns the first recognized call or undefined. Use one of these entry points per event. The streaming wrapper yields the original event.
 
-Use `await client.submitResults({taskId, results})` for one POST. It returns rejected indexes and throws on request failure. The local submitResult convenience function sends one entry using the same method and throws SubmissionRejected if that entry is rejected.
+Use `await client.submitResults({taskId, results})` for one POST. It returns `Rejection[]` with `index` and `reason` and throws on request failure. The local submitResult convenience function sends one entry using the same method and throws `SubmissionRejected` with the entry’s `reason` on rejection.

@@ -52,7 +52,7 @@ func TestEarlyCallbackAndAwaitSnapshots(t *testing.T) {
 			wire := event.(*a2a.TaskStatusUpdateEvent).Status.Message.Parts[0].Data().(invocation)
 			calls = append(calls, wire)
 			if len(calls) == 2 {
-				if err := s.scope.submit(submission{CallID: wire.CallID, Status: "completed", Result: json.RawMessage("null")}); err != nil {
+				if err := s.scope.submit(submission{CallID: wire.CallID, Result: json.RawMessage("null")}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -79,14 +79,14 @@ func TestEarlyCallbackAndAwaitSnapshots(t *testing.T) {
 			t.Fatalf("zero wait: %+v, %v", snapshot, err)
 		}
 
-		submitted := submission{CallID: a.CallID, Status: "failed", Error: json.RawMessage(`{"code":"DENIED","message":"Denied"}`)}
+		submitted := submission{CallID: a.CallID, Error: json.RawMessage(`"DENIED"`)}
 		if err := s.scope.submit(submitted); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.scope.submit(submitted); err != nil {
 			t.Fatalf("identical retry: %v", err)
 		}
-		submitted.Error = json.RawMessage(`{"code":"DENIED","message":"Different"}`)
+		submitted.Error = json.RawMessage(`"OTHER"`)
 		if err := s.scope.submit(submitted); err == nil {
 			t.Fatal("conflicting outcome accepted")
 		}
@@ -126,7 +126,7 @@ func TestWaitCancellationAndTaskClose(t *testing.T) {
 		if err := <-first; !errors.Is(err, context.Canceled) {
 			t.Fatalf("first waiter: %v", err)
 		}
-		if err := s.scope.submit(submission{CallID: call.CallID, Status: "completed", Result: json.RawMessage("7")}); err != nil {
+		if err := s.scope.submit(submission{CallID: call.CallID, Result: json.RawMessage("7")}); err != nil {
 			t.Fatal(err)
 		}
 		if err := <-second; err != nil {
@@ -376,10 +376,10 @@ func TestBlockingInvocationsSettleIndependently(t *testing.T) {
 		first := <-events
 		b := wait(json.RawMessage(`{"value":"b"}`))
 		second := <-events
-		if err := s.scope.submit(submission{CallID: second.CallID, Status: "completed"}); err == nil {
+		if err := s.scope.submit(submission{CallID: second.CallID}); err == nil {
 			t.Fatal("submission with absent required result settled call")
 		}
-		if err := s.scope.submit(submission{CallID: second.CallID, Status: "completed", Result: json.RawMessage("null")}); err != nil {
+		if err := s.scope.submit(submission{CallID: second.CallID, Result: json.RawMessage("null")}); err != nil {
 			t.Fatal(err)
 		}
 		if result := <-b; result.Status != "completed" || string(result.Value) != "null" {
@@ -390,7 +390,7 @@ func TestBlockingInvocationsSettleIndependently(t *testing.T) {
 			t.Fatalf("first call finished early: %+v", result)
 		default:
 		}
-		if err := s.scope.submit(submission{CallID: first.CallID, Status: "completed", Result: json.RawMessage(`"a"`)}); err != nil {
+		if err := s.scope.submit(submission{CallID: first.CallID, Result: json.RawMessage(`"a"`)}); err != nil {
 			t.Fatal(err)
 		}
 		if result := <-a; result.Status != "completed" || string(result.Value) != `"a"` {
@@ -415,7 +415,7 @@ func TestDeadlineRejectsLateCallback(t *testing.T) {
 		if err != nil || result.Status != "timeout" || result.Error == "" {
 			t.Fatalf("deadline outcome: %+v, %v", result, err)
 		}
-		if err := s.scope.submit(submission{CallID: id, Status: "completed", Result: json.RawMessage("7")}); err == nil {
+		if err := s.scope.submit(submission{CallID: id, Result: json.RawMessage("7")}); err == nil {
 			t.Fatal("late callback succeeded")
 		}
 	})
@@ -475,7 +475,7 @@ func TestSnapshotsAndRetries(t *testing.T) {
 		if !slices.Equal(ids, []string{"m1", "m2", "m1"}) {
 			t.Fatal(ids)
 		}
-		if err := s.scope.submit(submission{CallID: pending.CallID, Status: "completed", Result: json.RawMessage("7")}); err != nil {
+		if err := s.scope.submit(submission{CallID: pending.CallID, Result: json.RawMessage("7")}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -543,22 +543,70 @@ func TestSubmitResultsPartial(t *testing.T) {
 		}
 		defer client.Close()
 		items := []Submission{
-			{CallID: a.CallID, Status: "completed", Result: json.RawMessage("null")},
-			{CallID: b.CallID, Status: "completed"},
-			{CallID: b.CallID, Status: "failed", Error: json.RawMessage(`{"code":"DENIED","message":"Denied"}`)},
-			{CallID: a.CallID, Status: "completed", Result: json.RawMessage("7")},
+			{CallID: a.CallID, Result: json.RawMessage("null")},
+			{CallID: b.CallID},
+			{CallID: b.CallID, Error: json.RawMessage(`"DENIED"`)},
+			{CallID: a.CallID, Result: json.RawMessage("7")},
 		}
 		for attempt := range 2 {
 			if attempt == 1 {
 				s.scope.mu.Lock()
 				s.scope.calls[b.CallID].deadline = time.Now().Add(-time.Second)
 				s.scope.mu.Unlock()
-				items[2].Error = json.RawMessage(`{"message":"Denied","code":"DENIED"}`)
+				items[2].Error = json.RawMessage(`"DENI\u0045D"`)
 			}
 			rejected, err := client.SubmitResults(t.Context(), "task", items)
-			if err != nil || !slices.Equal(rejected, []int{1, 3}) {
+			if err != nil || !slices.Equal(rejected, []Rejection{{1, "invalid"}, {3, "unavailable"}}) {
 				t.Fatalf("rejected=%v err=%v", rejected, err)
 			}
 		}
+		for _, tc := range []struct {
+			item   Submission
+			reason string
+		}{{items[1], "invalid"}, {items[3], "unavailable"}} {
+			err := client.submit(t.Context(), nil, "task", tc.item, time.Now(), nil)
+			var rejection Rejection
+			if !errors.As(err, &rejection) || rejection.Index != 0 || rejection.Reason != tc.reason {
+				t.Fatalf("single submission: %v", err)
+			}
+		}
 	})
+}
+
+func TestCompletionWireNull(t *testing.T) {
+	def := probe()
+	def.ReturnsResult = boolPtr(false)
+	for _, raw := range []string{"", "0", "false", "{}", "null"} {
+		p := Submission{CallID: "c", Result: json.RawMessage(raw)}
+		r, err := p.outcome(def)
+		if (err == nil) != (raw == "null") || r.Value != nil {
+			t.Fatalf("completion %q: %v %v", raw, r, err)
+		}
+	}
+	p := Submission{CallID: "c", Result: json.RawMessage("null"), Error: json.RawMessage("null")}
+	if _, err := p.outcome(def); err == nil {
+		t.Fatal("accepted both fields")
+	}
+}
+
+func TestRejectionValidation(t *testing.T) {
+	for _, raw := range []string{`[0]`, `[{"reason":"invalid"}]`, `[{"index":null,"reason":"invalid"}]`, `[{"index":0,"reason":"other"}]`, `[{"index":1,"reason":"invalid"}]`, `[{"index":0,"reason":"invalid"},{"index":0,"reason":"unavailable"}]`} {
+		t.Run(raw, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request struct{ ID json.RawMessage }
+				json.NewDecoder(r.Body).Decode(&request)
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"rejected":%s}}`, request.ID, raw)
+			}))
+			defer server.Close()
+			c, err := NewClient(t.Context(), a2a.NewAgentInterface(server.URL, a2a.TransportProtocolJSONRPC), nil, ClientOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if _, err := c.SubmitResults(t.Context(), "t", []Submission{{CallID: "a", Result: json.RawMessage("null")}}); err == nil {
+				t.Fatal("accepted invalid rejection")
+			}
+		})
+	}
 }

@@ -59,7 +59,7 @@ Use an injected fetch function for the callback POST. The concrete transport has
 
 ## Verification
 
-Run TT, TG as client and GT as server, plus S01–S06. Use controlled handler release to detect accidental Promise adoption in W02. Verify that W03 omits result, W05 preserves null and S02 removes stale wait listeners. Test the middleware with both ordinary streamed requests and independent callback requests.
+Run TT, TG as client and GT as server, plus S01–S06. Use controlled handler release to detect accidental Promise adoption in W02. Verify that W03 sends null on the wire and omits the local value, W05 preserves null and S02 removes stale wait listeners. Test the middleware with both ordinary streamed requests and independent callback requests.
 
 
-Use `await client.submitResults({taskId, results})` for one POST. It returns rejected indexes and throws on request failure. The local submitResult convenience function sends one entry using the same method and throws SubmissionRejected if that entry is rejected.
+Use `await client.submitResults({taskId, results})` for one POST. It returns `Rejection[]` with `index` and `reason` and throws on request failure. The local submitResult convenience function sends one entry using the same method and throws `SubmissionRejected` with the entry’s `reason` on rejection.

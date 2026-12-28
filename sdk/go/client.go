@@ -28,7 +28,7 @@ type Call struct {
 	Arguments           json.RawMessage
 }
 
-// ToolError supplies an intentionally public failure code and message.
+// ToolError supplies a public failure code and a local message.
 type ToolError struct{ Code, Message string }
 
 func (e *ToolError) Error() string { return e.Message }
@@ -330,13 +330,14 @@ func (c *Client) handle(ctx context.Context, inactive <-chan struct{}, version l
 	if err == nil && d.returnsResult() && !json.Valid(value) {
 		err = &ToolError{"INVALID_RESULT", "Client tool did not return a JSON value."}
 	}
-	params := submission{CallID: call.CallID, Status: "completed"}
+	params := submission{CallID: call.CallID}
 	if err != nil {
 		f := safeFailure(err)
-		params.Status = "failed"
-		params.Error, _ = json.Marshal(failure{f.Code, f.Message})
+		params.Error, _ = json.Marshal(f.Code)
 	} else if d.returnsResult() {
 		params.Result = value
+	} else {
+		params.Result = json.RawMessage("null")
 	}
 	if err := c.submit(ctx, inactive, call.TaskID, params, received, d.TimeoutMS); err != nil {
 		c.report(call, err)
@@ -345,7 +346,7 @@ func (c *Client) handle(ctx context.Context, inactive <-chan struct{}, version l
 
 func safeFailure(err error) *ToolError {
 	var public *ToolError
-	if errors.As(err, &public) && public != nil && public.Code != "" && public.Message != "" {
+	if errors.As(err, &public) && public != nil && public.Code != "" {
 		return public
 	}
 	return &ToolError{"EXECUTION_FAILED", "Client tool execution failed."}
@@ -382,13 +383,13 @@ func (c *Client) submit(ctx context.Context, inactive <-chan struct{}, taskID a2
 			case <-timer.C:
 			}
 		}
-		indexes, err := c.submitOnce(ctx, body, id, 1)
-		if len(indexes) > 0 {
-			return errors.New("client tool outcome rejected")
+		rejected, err := c.submitOnce(ctx, body, id, 1)
+		if len(rejected) > 0 {
+			return rejected[0]
 		}
 		last = err
-		var rejected *rpcError
-		if last == nil || errors.As(last, &rejected) || ctx.Err() != nil {
+		var rpcFailure *rpcError
+		if last == nil || errors.As(last, &rpcFailure) || ctx.Err() != nil {
 			return last
 		}
 	}
@@ -415,8 +416,8 @@ func (c *Client) resultRequest(taskID a2a.TaskID, items []Submission) ([]byte, [
 	return body, id, err
 }
 
-// SubmitResults posts outcomes for one task once and returns zero-based rejected indexes.
-func (c *Client) SubmitResults(ctx context.Context, taskID a2a.TaskID, items []Submission) ([]int, error) {
+// SubmitResults posts outcomes for one task once and returns zero-based rejection indexes and reasons.
+func (c *Client) SubmitResults(ctx context.Context, taskID a2a.TaskID, items []Submission) ([]Rejection, error) {
 	body, id, err := c.resultRequest(taskID, items)
 	if err != nil {
 		return nil, err
@@ -424,7 +425,7 @@ func (c *Client) SubmitResults(ctx context.Context, taskID a2a.TaskID, items []S
 	return c.submitOnce(ctx, body, id, len(items))
 }
 
-func (c *Client) submitOnce(ctx context.Context, body, id []byte, count int) ([]int, error) {
+func (c *Client) submitOnce(ctx context.Context, body, id []byte, count int) ([]Rejection, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint.URL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -451,16 +452,30 @@ func (c *Client) submitOnce(ctx context.Context, body, id []byte, count int) ([]
 		if reply.Error != nil {
 			return nil, reply.Error
 		}
-		var ack resultAck
+		var ack struct {
+			Rejected []struct {
+				Index  *int
+				Reason string
+			}
+		}
 		if r.StatusCode >= 200 && r.StatusCode < 300 && json.Unmarshal(reply.Result, &ack) == nil && ack.Rejected != nil {
+			rejected := make([]Rejection, 0, len(ack.Rejected))
 			prev := -1
-			for _, i := range ack.Rejected {
+			for _, item := range ack.Rejected {
+				if item.Index == nil {
+					return nil, errors.New("missing rejection index")
+				}
+				i := *item.Index
+				if item.Reason != "invalid" && item.Reason != "unavailable" {
+					return nil, errors.New("invalid rejection reason")
+				}
 				if i <= prev || i >= count {
 					return nil, errors.New("invalid rejection index")
 				}
+				rejected = append(rejected, Rejection{i, item.Reason})
 				prev = i
 			}
-			return ack.Rejected, nil
+			return rejected, nil
 		}
 	}
 	if r.StatusCode >= 400 && r.StatusCode < 500 && r.StatusCode != http.StatusRequestTimeout && r.StatusCode != http.StatusTooManyRequests {

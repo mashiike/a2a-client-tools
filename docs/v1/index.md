@@ -15,9 +15,9 @@ Each definition declares two optional booleans. Both default independently to tr
 | returnsResult | blocking | On success | On failure | Example |
 | --- | --- | --- | --- | --- |
 | false | false | No submission | No submission | Toast |
-| true | false | completed with result | failed | Timer |
-| false | true | completed without result | failed | Animation |
-| true | true | completed with result | failed | Window size |
+| true | false | `result` | `error` | Timer |
+| false | true | `result: null` | `error` | Animation |
+| true | true | `result` | `error` | Window size |
 
 `returnsResult` determines whether a successful reply carries a value. `blocking` requests synchronous completion of this invocation. A nonblocking invocation permits the caller to continue after dispatch. Dispatch alone does not establish execution. Neither flag determines how other calls are scheduled.
 
@@ -225,16 +225,16 @@ Request body follows. The JSON-RPC method is `ClientTools.SubmitResults`. Each r
   "params": {
     "taskId": "t1",
     "results": [
-      {"callId": "call-1", "status": "completed", "result": 3012}
+      {"callId": "call-1", "result": 3012}
     ]
   }
 }
 ```
 
-Each entry requires a nonempty string `callId` and one of two statuses.
+Each entry requires a nonempty string `callId` and exactly one of `result` and `error`. Presence matters. Reject an entry with both or neither.
 
-- `completed` requires `result` when returnsResult is true. Any JSON value including null is permitted. For completion only, omit result. The error field MUST be absent.
-- `failed` requires an error object containing nonempty string code and message fields. The result field MUST be absent. A reported tool failure is a valid outcome.
+- Success requires `result`. When `returnsResult` is true, any JSON value including null is permitted. For completion only, send `"result": null`.
+- Failure requires a nonempty code string in `error`. A reported tool failure is a valid outcome.
 
 ### Acknowledgement
 
@@ -244,7 +244,7 @@ The server records accepted outcomes before acknowledging them. Match the respon
 {"jsonrpc":"2.0","id":"request-2","result":{"rejected":[]}}
 ```
 
-The server MUST return `result.rejected` on success. It lists the zero-based positions of rejected entries exactly once in ascending order. All other entries were accepted, including identical retries of retained outcomes. Acceptance does not imply the agent has consumed a result.
+The server MUST return `result.rejected` on success. It lists each rejection once as `{index, reason}`, in ascending order of zero-based position in `params.results`. All other entries were accepted, including identical retries of retained outcomes. Acceptance does not imply the agent has consumed a result.
 
 For example, the second entry below lacks a call ID. The first reports a completed animation without a value. The third reports a failed timer.
 
@@ -256,21 +256,26 @@ For example, the second entry below lacks a call ID. The first reports a complet
   "params": {
     "taskId": "t2",
     "results": [
-      {"callId": "animation-1", "status": "completed"},
-      {"status": "completed"},
-      {"callId": "timer-1", "status": "failed", "error": {"code": "DENIED", "message": "Permission denied."}}
+      {"callId": "animation-1", "result": null},
+      {"result": null},
+      {"callId": "timer-1", "error": "DENIED"}
     ]
   }
 }
 ```
 
 ```json
-{"jsonrpc":"2.0","id":"request-3","result":{"rejected":[1]}}
+{"jsonrpc":"2.0","id":"request-3","result":{"rejected":[{"index":1,"reason":"invalid"}]}}
 ```
 
 Validate the envelope, task and authorization before processing any entries. Apply the agent's A2A authorization policy. Knowing taskId and callId does not authorize a submission. A missing or invalid taskId or an absent, empty or non-array results field yields JSON-RPC Invalid params (-32602). A task-level rejection applies to the entire request.
 
-Process entries independently in array order. Reject malformed entries, unknown, expired or ineligible calls and conflicting duplicates by index, even if every entry is rejected. A rejected entry does not settle a call or roll back another entry. The first valid outcome wins.
+Process entries independently in array order. Return the same acknowledgement even if every entry is rejected. The first valid outcome wins. A rejected entry does not settle a call or roll back another entry.
+
+1. Reject a malformed entry or missing, empty or non-string `callId` as `invalid`.
+2. Reject an unknown call or a call that takes no callback as `unavailable`.
+3. Reject an outcome that violates the call's result contract as `invalid`.
+4. Accept an identical retry. Reject an expired call or a conflicting outcome as `unavailable`.
 
 ## 5. Matching results to calls
 
@@ -278,7 +283,7 @@ Each (taskId, callId) identifies one logical call. The server MUST match replies
 
 The callback deadline runs from dispatch. Expiry ends the wait and says nothing about whether the tool ran. Blocking calls must settle or expire before successful task completion. Nonblocking calls do not keep the task alive. A late reply cannot reopen a closed call or task.
 
-The deadline applies to unsettled calls. While the task is active, acknowledge a repeat of a previously accepted outcome even after its deadline. Compare the status and the original result (including its presence), or the error code and message. Ignore object member order and whitespace outside strings. Preserve array order and reuse the same numeric representations on retry.
+The deadline applies to unsettled calls. While the task is active, acknowledge a repeat of a previously accepted outcome even after its deadline. Compare the result or the error code. A success and a failure always conflict. Ignore object member order and whitespace outside strings. Preserve array order and reuse the same numeric representations on retry.
 
 If delivery is uncertain, the client can resubmit the same outcomes while the task is active. Match rejection indexes to the specific request being acknowledged. A retry MUST NOT execute a tool again.
 
@@ -292,7 +297,7 @@ Clients validate arguments against the local definition and enforce local permis
 
 - A toast generates one streamed invocation and zero callback requests.
 - A timer permits another tool call before the timer result arrives.
-- A blocking animation succeeds with status completed and no result field.
+- A blocking animation succeeds with `result: null`.
 - A blocking window-size query rejects a missing required result.
 - Two timers can finish in reverse order without exchanging results.
 - Two different replies to one call cannot produce two outcomes.

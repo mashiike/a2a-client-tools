@@ -2,30 +2,23 @@
 
 **Independent draft · Client Tools v0 · A2A 1.0**
 
-A browser can offer local actions to a remote agent for one task. For example, it can start a timer while the agent prepares a presentation. The agent can keep working until it needs the elapsed time.
+An A2A client can offer local actions for one task. The agent requests them in WORKING updates, and the client controls execution on its own device.
 
 [Read the v0 protocol](v0/) · [Run the examples](https://github.com/mashiike/a2a-client-tools/blob/main/examples/README.md) · [Latest release](https://github.com/mashiike/a2a-client-tools/releases/latest)
 
-## How a call works
-
-The client offers a timer on a streaming request. The agent requests it in a WORKING update. When the timer fires, the client posts the outcome to the same JSON-RPC endpoint and checks the acknowledgement.
-
-![The client offers a timer, runs it on a WORKING request and submits elapsed time while the agent continues processing.](timer-sequence.svg)
-
-[Open the full-size diagram](timer-sequence.svg)
-
 ## Choose an execution mode
 
-The two flags answer separate questions. Does the caller wait for completion? Does a successful call return a value?
+An IDE can offer local tools to a remote reviewer. Each tool definition selects one `executionMode`. The default is `sync`.
 
-| Action | Caller waits | Successful callback |
+| Mode | Example | What the caller gets |
 | --- | --- | --- |
-| Show a toast | No | None |
-| Start a timer | No | Elapsed time |
-| Play an animation | Yes | Completion with `result: null` |
-| Measure the window | Yes | Window size |
+| `sync` | Read selected code | The outcome, including a possible JSON null |
+| `async` | Run local tests | A handle to await the outcome later |
+| `fire_and_forget` | Show a notification | Dispatch status only |
 
-See the [execution contract](v0/#1-execution-contract) for defaults and failure behavior.
+![The IDE runs tests and submits a report while the agent continues reviewing code.](execution-modes/async.svg)
+
+[Compare all three sequences](execution-modes/) · [Design rationale](rationale/)
 
 ## Try it locally
 

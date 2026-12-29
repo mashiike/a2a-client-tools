@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="342" viewBox="0 0 760 342" role="img" aria-labelledby="title desc">
+  <title id="title">fire_and_forget · show_notification</title>
+  <desc id="desc">The agent requests show_notification through the IDE. Caller continues immediately. The IDE sends no outcome.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#975115"/>
+    </marker>
+  </defs>
+  <rect width="760" height="342" rx="14" fill="#f6f9fc"/>
+  <g font-family="system-ui, sans-serif" font-size="16" fill="#152c45" text-anchor="middle">
+  <text x="380" y="30" font-size="19" font-weight="700" fill="#975115">fire_and_forget</text>
+  <path d="M86 85V322" stroke="#8a9bae" stroke-dasharray="4 5"/>
+  <rect x="10" y="46" width="152" height="40" rx="8" fill="#172f4b"/>
+  <text x="86" y="72" font-weight="600" fill="#fff">Local tool</text>
+  <path d="M326 85V322" stroke="#8a9bae" stroke-dasharray="4 5"/>
+  <rect x="250" y="46" width="152" height="40" rx="8" fill="#172f4b"/>
+  <text x="326" y="72" font-weight="600" fill="#fff">IDE client</text>
+  <path d="M672 85V322" stroke="#8a9bae" stroke-dasharray="4 5"/>
+  <rect x="596" y="46" width="152" height="40" rx="8" fill="#172f4b"/>
+  <text x="672" y="72" font-weight="600" fill="#fff">Remote agent</text>
+  <path d="M672 132H326" stroke="#975115" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="499" y="122">WORKING · show_notification</text>
+  <path d="M326 182H86" stroke="#975115" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="206" y="172">Show notification</text>
+  <rect x="382" y="186" width="306" height="42" rx="8" fill="#975115"/>
+  <text x="535" y="213" fill="white" font-weight="600">Caller continues immediately</text>
+  <path d="M326 255H672" stroke="#9cabbc" stroke-dasharray="2 6"/>
+  <text x="499" y="298" font-weight="600" fill="#975115">No callback</text>
+  </g>
+</svg>

@@ -1,6 +1,6 @@
 # Client Tools TypeScript example
 
-The example uses Node.js 20 or later and the official A2A TypeScript SDK. It starts an asynchronous timer, dispatches a toast without a callback, waits for animation completion without a value, and reads a size. It then waits for the timer result.
+The example uses Node.js 20 or later and the official A2A TypeScript SDK. It starts an asynchronous timer, dispatches a toast without a callback, waits for a synchronous animation to return null, and reads a size. It then waits for the timer result.
 
 From the repository root, install and build the SDK and install the example dependencies.
 

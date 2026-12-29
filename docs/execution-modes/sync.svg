@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="466" viewBox="0 0 760 466" role="img" aria-labelledby="title desc">
+  <title id="title">sync · get_selection</title>
+  <desc id="desc">The agent requests get_selection through the IDE. Caller waits for selection. The IDE submits the result and receives an acknowledgement.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0L10 5L0 10Z" fill="#6146a8"/>
+    </marker>
+  </defs>
+  <rect width="760" height="466" rx="14" fill="#f6f9fc"/>
+  <g font-family="system-ui, sans-serif" font-size="16" fill="#152c45" text-anchor="middle">
+  <text x="380" y="30" font-size="19" font-weight="700" fill="#6146a8">sync</text>
+  <path d="M86 85V446" stroke="#8a9bae" stroke-dasharray="4 5"/>
+  <rect x="10" y="46" width="152" height="40" rx="8" fill="#172f4b"/>
+  <text x="86" y="72" font-weight="600" fill="#fff">Local tool</text>
+  <path d="M326 85V446" stroke="#8a9bae" stroke-dasharray="4 5"/>
+  <rect x="250" y="46" width="152" height="40" rx="8" fill="#172f4b"/>
+  <text x="326" y="72" font-weight="600" fill="#fff">IDE client</text>
+  <path d="M672 85V446" stroke="#8a9bae" stroke-dasharray="4 5"/>
+  <rect x="596" y="46" width="152" height="40" rx="8" fill="#172f4b"/>
+  <text x="672" y="72" font-weight="600" fill="#fff">Remote agent</text>
+  <path d="M672 132H326" stroke="#6146a8" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="499" y="122">WORKING · get_selection</text>
+  <path d="M326 182H86" stroke="#6146a8" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="206" y="172">Read selection</text>
+  <rect x="382" y="186" width="306" height="42" rx="8" fill="#6146a8"/>
+  <text x="535" y="213" fill="white" font-weight="600">Caller waits for selection</text>
+  <path d="M86 265H326" stroke="#6146a8" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="206" y="255">Selected code</text>
+  <path d="M326 320H672" stroke="#6146a8" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="499" y="310">ClientTools.SubmitResults</text>
+  <path d="M672 376H326" stroke="#44546b" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+  <text x="499" y="366">Acknowledgement</text>
+  <text x="499" y="422" font-weight="600" fill="#6146a8">Review selected code</text>
+  </g>
+</svg>

@@ -1,8 +1,12 @@
 # Client Tools for A2A
 
+[![Verify Client Tools](https://github.com/mashiike/experimental-ext-client-tools/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/mashiike/experimental-ext-client-tools/actions/workflows/verify.yml)
+[![Latest release](https://img.shields.io/github/v/release/mashiike/experimental-ext-client-tools)](https://github.com/mashiike/experimental-ext-client-tools/releases/latest)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+
 An independent draft extension for A2A 1.0 with experimental Go and TypeScript reference implementations. A client offers local tools when creating a task and can update individual tools on accepted follow-ups. The server requests a call through a WORKING event. When the call needs a reply, the client posts it to the same JSON-RPC endpoint.
 
-[Run the four example pairings](examples/README.md) · [Protocol](docs/v0/index.md) · [SDK behavior](sdk/specification.md) · [Test plan](conformance/README.md)
+[Run the four example pairings](examples/README.md) · [v0 protocol](https://mashiike.github.io/experimental-ext-client-tools/v0/) · [Protocol source on main](docs/v0/index.md) · [SDK behavior](sdk/specification.md) · [Test plan](conformance/README.md)
 
 | Language | SDK | Server | Client |
 | --- | --- | --- | --- |

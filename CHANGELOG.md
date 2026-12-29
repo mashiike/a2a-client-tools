@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.1.0](https://github.com/mashiike/a2a-client-tools/compare/v0.0.2...v0.1.0) - 2026-12-29
+
+- refactor!: migrate Client Tools to mashiike/a2a-client-tools by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/12
+
 ## [v0.0.2](https://github.com/mashiike/a2a-client-tools/compare/v0.0.1...v0.0.2) - 2026-12-29
 
 - Link readers to the released v0 specification from the README by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/8

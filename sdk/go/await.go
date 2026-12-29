@@ -32,7 +32,7 @@ func (s *Session) AwaitToolCalls(ctx context.Context, request AwaitRequest) (Awa
 	seen := make(map[string]bool, len(request.CallIDs))
 	for _, id := range request.CallIDs {
 		call := t.calls[id]
-		if id == "" || seen[id] || call == nil || call.definition.blocking() || !call.definition.returnsResult() {
+		if id == "" || seen[id] || call == nil || call.definition.ExecutionMode != ModeAsync {
 			t.mu.Unlock()
 			return invalid, nil
 		}

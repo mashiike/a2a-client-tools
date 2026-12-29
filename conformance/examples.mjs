@@ -225,8 +225,8 @@ function observe(endpoint, updating) {
   }));
   return { proxy, trace, check() {
     if (failure) throw failure;
-    const flags = Object.fromEntries(catalog.map(d => [d.name, [d.returnsResult ?? true, d.blocking ?? true]]));
-    assert.deepEqual(flags, {toast:[false,false],timer:[true,false],animation:[false,true],size:[true,true]});
+    const modes = Object.fromEntries(catalog.map(d => [d.name, d.executionMode ?? "sync"]));
+    assert.deepEqual(modes, { toast: "fire_and_forget", timer: "async", animation: "sync", size: "sync" });
     assert.deepEqual([...calls.values()], ["timer","toast","animation","size"]);
     assert.deepEqual(replies.sort(), ["animation","size","timer"]);
     assert.ok(complete);
@@ -236,7 +236,10 @@ function observe(endpoint, updating) {
 
 async function invalidCatalogs(endpoint) {
   const probe = { name: "probe", description: "Test", inputSchema: { type: "object" } };
-  for (const tools of [[probe, probe], [{ ...probe, inputSchema: { type: "invalid" } }]]) {
+  for (const tools of [
+    [probe, probe], [{ ...probe, inputSchema: { type: "invalid" } }],
+    ...["", "ASYNC", false, null].map(executionMode => [{ ...probe, executionMode }])
+  ]) {
     const response = await fetch(endpoint, {
       method: "POST",
       headers: {

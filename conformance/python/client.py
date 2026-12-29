@@ -43,14 +43,14 @@ def definitions(tools, handlers):
         timeout = tool.get('timeoutMs', 1)
         if type(timeout) != int or not 1 <= timeout <= 2147483647:
             raise ValueError('Invalid timeoutMs')
-        result, blocking = (tool.get(k, True) for k in ('returnsResult', 'blocking'))
-        if type(result) != bool or type(blocking) != bool:
-            raise ValueError('Invalid tool flags')
+        mode = tool.get('executionMode', 'sync')
+        if mode not in ('sync', 'async', 'fire_and_forget'):
+            raise ValueError('Invalid executionMode')
         schema = tool['inputSchema']
         local_only(DRAFT202012.create_resource(schema))
         Draft202012Validator.check_schema(schema)
         validator = Draft202012Validator(schema, registry=Registry())
-        versions[name] = validator, handlers.get(name), result, blocking
+        versions[name] = validator, handlers.get(name), mode
     return versions
 
 
@@ -111,7 +111,7 @@ class Client:
         return dict(jsonrpc='2.0', id=str(uuid4()), method=method, params=params)
 
     def _run(self, http, task, call, version):
-        validator, handler, result, blocking = version
+        validator, handler, mode = version
         params = dict(taskId=task, callId=call['callId'])
         try:
             args = call.get('arguments')
@@ -121,16 +121,14 @@ class Client:
                 raise PermissionError
             else:
                 value = handler(args)
-                if result:
+                if mode != 'fire_and_forget':
                     json.dumps(value, allow_nan=False).encode()
                     params['result'] = value
-                else:
-                    params['result'] = None
         except PermissionError:
             params['error'] = 'DENIED'
         except Exception:
             params['error'] = 'TOOL_ERROR'
-        if result or blocking:
+        if mode != 'fire_and_forget':
             entry = {k: v for k, v in params.items() if k != 'taskId'}
             request = self._request('ClientTools.SubmitResults', dict(taskId=task, results=[entry]))
             self.submissions.append(params)

@@ -39,14 +39,14 @@ Append `--update` to either client command. The server asks for confirmation (IN
 
 ## What to look for
 
-| Tool | Flags (returnsResult, blocking) | Server sees | Callback |
+| Tool | executionMode | Server sees | Callback |
 | --- | --- | --- | --- |
-| timer | true, false | A pending receipt, then a value via await_tool_calls | `result: 7` |
-| toast | false, false | dispatched | none |
-| animation | false, true | completed | `result: null` |
-| size | true, true (defaults) | completed with a value | `result: 7` |
+| timer | `async` | A pending receipt, then a value via await_tool_calls | `result: 7` |
+| toast | `fire_and_forget` | dispatched | none |
+| animation | `sync` | completed with null | `result: null` |
+| size | omitted (`sync`) | completed with a value | `result: 7` |
 
-A tool failure sends a code such as `"error": "DENIED"`. The clients log `invalid` or `unavailable` when the server rejects an entry.
+For `sync` and `async`, a tool failure sends a code such as `"error": "DENIED"`. The clients log `invalid` or `unavailable` when the server rejects an entry.
 
 The client receives timer first. The server continues with the other tools before it reads the stored timer outcome. Timer completion and other callbacks may arrive in different orders.
 
@@ -58,4 +58,4 @@ node conformance/examples.mjs
 
 The runner starts fresh processes on ephemeral loopback ports and prints two traces for each language pair (initial and update). An arrow pointing right marks an invocation. An arrow pointing left marks a client submission. A local HTTP observer checks the real envelopes and holds back the timer result to exercise asynchronous progress. It also rejects invalid catalogs and probes missing, duplicate and conflicting results without requiring special behavior in the example programs.
 
-This smoke test exercises all four execution modes. The [full test plan](../conformance/README.md) includes further scenarios, including task resumption and multi-tenant routing.
+This smoke test exercises all three execution modes. The [full test plan](../conformance/README.md) includes further scenarios, including task resumption and multi-tenant routing.

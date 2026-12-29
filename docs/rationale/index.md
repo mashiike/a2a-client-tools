@@ -2,17 +2,21 @@
 
 This page explains the design choices behind the [v0 protocol](../v0/). It adds no requirements.
 
-Imagine a browser asking a remote agent to prepare a presentation. The browser offers three operations for this task. It can show a notification, measure the current window and start a timer. The agent can request a timer, continue preparing slides and use the elapsed time later. Only the browser knows which operations the user has permitted.
+An IDE can offer an agent access to the current selection, a local test suite and desktop notifications. The IDE decides which actions are available for this task and enforces permissions on the device.
 
-## When should the task wait?
+## Why a common invocation model?
 
-If the agent needs the user to choose a template before proceeding, ordinary [A2A](https://a2a-protocol.org/latest/specification/) input handling fits. A task in `TASK_STATE_INPUT_REQUIRED` tells subscribers that more input is needed.
+A request for selected code could use ordinary [A2A](https://a2a-protocol.org/latest/specification/) input handling. If the whole task should wait for a reply, `TASK_STATE_INPUT_REQUIRED` is a valid choice.
 
-The timer poses a different question. The task still has useful work to do, even while one invocation awaits a result. A `WORKING` update carries the request and the timer can run alongside other work. Even a blocking call, such as measuring the window before laying out a slide, blocks the caller of that operation. It does not require a task-wide transition. A separate need for user input can still arise.
+A test run can take minutes. The agent may have other work to do while it waits, such as reviewing a diff. A `WORKING` update lets it request execution and correlate the report later without pausing the task.
+
+The same request and result messages work when the caller needs an answer immediately. The client handles both kinds of calls through one path. Only the caller's waiting behavior changes. A notification requires no report at all.
+
+The [three execution modes](../execution-modes/) capture those choices. A successful operation with no data can return JSON null. Knowing it finished is itself a result.
 
 ## Why a result method?
 
-Suppose two timers finish in reverse order while the user sends a new instruction. Treating all three arrivals as conversational turns would leave the application to distinguish outcomes from instructions and reconstruct their ordering.
+Suppose two test runs finish in reverse order while the user sends a new instruction. Treating all three arrivals as conversational turns would leave the application to distinguish outcomes from instructions and reconstruct their ordering.
 
 `ClientTools.SubmitResults` gives outcomes an explicit path on the same JSON-RPC endpoint. The task ID scopes the batch, each call ID identifies a pending invocation, and the acknowledgement identifies rejected entries by index. An accepted result can settle its own call even when a neighboring entry is invalid. The JSON-RPC request ID correlates the acknowledgement with its POST.
 

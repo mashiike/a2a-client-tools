@@ -17,7 +17,7 @@ Use `TASK_STATE_INPUT_REQUIRED` as a comparison. If the same question arises for
 - Reference A2A activation rules. SDK header handling and fallback policy belong in the SDK design.
 - Explain where the existing A2A tenant value goes in a new callback method. How the SDK obtains and propagates it is an implementation detail.
 - Document the callback payload and when a result is due in the extension. The SDK provides promise handles and the definition and implementation of `await_tool_calls`. The harness chooses whether to expose it to a model.
-- `blocking` controls when one server SDK invocation returns to its caller. The harness may run multiple blocking calls concurrently.
+- `executionMode` controls when one server SDK invocation returns to its caller. The harness may run multiple blocking calls concurrently.
 
 ## Review checklist
 
@@ -33,6 +33,6 @@ Client Tools lets a client offer local actions while an A2A task continues worki
 
 - Activation is per request. Definitions persist on the task. An accepted, activated follow-up can apply an atomic delta, including during WORKING if the host accepts it. Resuming without a delta preserves the catalog.
 - Keep the selected definitionMessageId for an in-flight call across replacement or deletion. Correlate its outcome by taskId and callId.
-- Use ClientTools.SubmitResults even for one outcome. Check rejected indices individually. Exercise all four combinations of blocking and returnsResult.
+- Use ClientTools.SubmitResults even for one outcome. Check rejected indices individually. Exercise `sync`, `async` and `fire_and_forget`.
 
 Before publication, check Git history for secrets and private material, review which SDK notes will become visible, and verify the Pages build and extension URI. From a clean checkout run the Go race tests, rebuild both examples, run TypeScript tests and run node conformance/examples.mjs for all four pairs with initial and updated catalogs. Record the tested revision and any skipped checks. Keep visibility changes and releases separate from review.

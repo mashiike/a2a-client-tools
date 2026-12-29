@@ -327,17 +327,15 @@ func (c *Client) handle(ctx context.Context, inactive <-chan struct{}, version l
 		}
 		return
 	}
-	if err == nil && d.returnsResult() && !json.Valid(value) {
+	if err == nil && !json.Valid(value) {
 		err = &ToolError{"INVALID_RESULT", "Client tool did not return a JSON value."}
 	}
 	params := submission{CallID: call.CallID}
 	if err != nil {
 		f := safeFailure(err)
 		params.Error, _ = json.Marshal(f.Code)
-	} else if d.returnsResult() {
-		params.Result = value
 	} else {
-		params.Result = json.RawMessage("null")
+		params.Result = value
 	}
 	if err := c.submit(ctx, inactive, call.TaskID, params, received, d.TimeoutMS); err != nil {
 		c.report(call, err)

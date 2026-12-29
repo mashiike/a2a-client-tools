@@ -53,7 +53,7 @@ const executor = {
       const timer = await snapshot.invoke(bus, "timer", args);
       assert.equal(timer.status, "pending");
       assert.deepEqual(await snapshot.invoke(bus, "toast", args), { status: "dispatched" });
-      assert.deepEqual(await snapshot.invoke(bus, "animation", args), { status: "completed" });
+      assert.deepEqual(await snapshot.invoke(bus, "animation", args), { status: "completed", result: null });
       assert.deepEqual(await snapshot.invoke(bus, "size", args), { status: "completed", result: 7 });
       assert.deepEqual(await tools.awaitToolCalls(context, { call_ids: [timer.call_id] }), {
         results: [{ call_id: timer.call_id, status: "completed", result: 7 }]

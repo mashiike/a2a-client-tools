@@ -240,8 +240,8 @@ export function createClientToolsClient(options: ClientOptions) {
           throw new ToolExecutionError("DENIED", "Permission denied.");
         }
         controller.signal.throwIfAborted();
-        const result = await handler.handle(structuredClone(call), controller.signal);
-        const value = tool.returnsResult === false ? null : result;
+        const value = await handler.handle(structuredClone(call), controller.signal);
+        if (!callback) return;
         if (!isJson(value)) throw new ToolExecutionError("INVALID_RESULT", "Tool returned a non-JSON result.");
         submission = { ...key, result: structuredClone(value) };
       } catch (error) {
@@ -253,7 +253,6 @@ export function createClientToolsClient(options: ClientOptions) {
         }
         submission = { ...key, error: failure.code };
       }
-      if (!callback) return;
 
       for (let attempt = 0; attempt < 4 && !controller.signal.aborted; attempt++) {
         const remaining = budget - (performance.now() - started);

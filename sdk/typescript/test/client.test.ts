@@ -31,7 +31,7 @@ const definition = {
   name: "probe",
   description: "Return the supplied value when released.",
   inputSchema: { type: "object", required: ["value"] },
-  blocking: false
+  executionMode: "async" as const
 };
 
 test("S05 replays no handler while retrying an ambiguous acknowledgement", { timeout: 2000 }, async () => {
@@ -59,7 +59,7 @@ test("S05 replays no handler while retrying an ambiguous acknowledgement", { tim
   const session = client.prepare(message, tools);
   const readOnly = client.prepare(message, tools, { execute: false });
   assert.equal(session.message.metadata?.caller, "example");
-  assert.equal(session.message.metadata?.[EXTENSION_URI].tools[0].blocking, false);
+  assert.equal(session.message.metadata?.[EXTENSION_URI].tools[0].executionMode, "async");
   assert.equal(session.handleEvent(invocation), undefined);
   session.handleEvent(initial);
   readOnly.handleEvent(initial);
@@ -83,7 +83,7 @@ test("S05 replays no handler while retrying an ambiguous acknowledgement", { tim
   readOnly.stop();
 });
 
-test("completion-only sends null, failed execution is sanitized and fire-and-forget reports locally", { timeout: 2000 }, async () => {
+test("sync preserves null, failed execution is sanitized and fire-and-forget reports locally", { timeout: 2000 }, async () => {
   for (const mode of ["completed", "failed", "local-only"]) {
     let finished: () => void = () => {};
     const done = new Promise<void>(resolve => { finished = resolve; });
@@ -103,10 +103,10 @@ test("completion-only sends null, failed execution is sanitized and fire-and-for
       }
     });
     const session = client.prepare(message, [{
-      definition: { ...definition, returnsResult: false, blocking: mode !== "local-only" },
+      definition: { ...definition, executionMode: mode === "local-only" ? "fire_and_forget" : "sync" },
       handle: () => {
         if (mode !== "completed") throw new ToolExecutionError("DENIED", "Denied\n");
-        return 7;
+        return null;
       }
     }]);
     session.handleEvent(initial);
@@ -130,7 +130,7 @@ test("a resumed stream resolves both old and new handlers and ignores unknown or
   const seen: string[] = [], errors: Error[] = [];
   const client = createClientToolsClient({ endpoint: "https://example.invalid", onError: e => errors.push(e) });
   const tool = (tag: string) => ({
-    definition: { ...definition, returnsResult: false }, handle: () => { seen.push(tag); }
+    definition: { ...definition, executionMode: "fire_and_forget" as const }, handle: () => { seen.push(tag); }
   });
   const first = client.prepare(message, [tool("old")]);
   first.handleEvent(initial);
@@ -155,7 +155,7 @@ test("mixed parts dispatch independently and replay is deduplicated per call", (
   const seen: string[] = [];
   const client = createClientToolsClient({ endpoint: "https://example.invalid" });
   const session = client.prepare(message, [{
-    definition: { ...definition, returnsResult: false },
+    definition: { ...definition, executionMode: "fire_and_forget" as const },
     handle: call => seen.push(call.callId)
   }]);
   session.handleEvent(initial);

@@ -61,7 +61,7 @@ const tools = [{
     name: "timer",
     description: "Return the value after a delay.",
     inputSchema: { type: "object", properties: { value: { type: "number" } }, required: ["value"] },
-    blocking: false,
+    executionMode: "async",
   },
   allow: () => true,
   handle: async (call: ToolCall, signal: AbortSignal) => {

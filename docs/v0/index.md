@@ -12,18 +12,17 @@ For the reasoning behind these choices, see [Why Client Tools?](../rationale/).
 
 ## 1. Execution contract
 
-Each definition declares two optional booleans. Both default independently to true. Use the definition for the requested tool to decide what to send.
+A tool definition MAY specify one case-sensitive `executionMode`. Omission means `sync`. A receiver MUST reject the entire delta if a supplied mode is not one of the three strings below, including an empty string or JSON null.
 
-| returnsResult | blocking | On success | On failure | Example |
-| --- | --- | --- | --- | --- |
-| false | false | No submission | No submission | Toast |
-| true | false | `result` | `error` | Timer |
-| false | true | `result: null` | `error` | Animation |
-| true | true | `result` | `error` | Window size |
+| executionMode | When the caller proceeds | Success | Failure |
+| --- | --- | --- | --- |
+| `sync` (default) | After the call settles | `result` | `error` |
+| `async` | After dispatch, with a handle for later use | `result` | `error` |
+| `fire_and_forget` | After dispatch, without a handle | No submission | No submission |
 
-`returnsResult` determines whether a successful reply carries a value. `blocking` requests synchronous completion of this invocation. A nonblocking invocation permits the caller to continue after dispatch. Dispatch alone does not establish execution. Neither flag determines how other calls are scheduled.
+For a recognized, available definition, the client MUST submit an outcome for `sync` and `async`. Success carries a JSON value, including explicit `null` when completion alone matters. The client MUST NOT submit any outcome for `fire_and_forget`, even on failure. Dispatch alone does not establish execution. See section 3 for unavailable definitions.
 
-For a recognized, available definition a callback is required if either flag is true. See section 3 for unavailable versions. Failure replaces the successful callback in any of these three cases. With both flags false the client MUST NOT send a callback, even on failure.
+The mode controls one invocation. Other calls can proceed independently. [Compare the three message sequences](../execution-modes/).
 
 The server MUST NOT enter TASK_STATE_INPUT_REQUIRED solely to invoke a tool or wait for a callback. A separate need for user input still follows core A2A rules.
 
@@ -31,7 +30,7 @@ The server MUST NOT enter TASK_STATE_INPUT_REQUIRED solely to invoke a tool or w
 
 The extension identifier is `https://mashiike.github.io/a2a-client-tools/v0`. Compare it as an exact string. The URI identifies this draft and need not resolve.
 
-Agent Card excerpt for a server supporting all four combinations on its JSON-RPC interface:
+Agent Card excerpt for a server supporting all three modes on its JSON-RPC interface:
 
 ```json
 {
@@ -79,8 +78,7 @@ To offer tools, list the extension URI in message.extensions and supply the tool
               "additionalProperties": false
             },
             "timeoutMs": 10000,
-            "returnsResult": true,
-            "blocking": false
+            "executionMode": "async"
           }]
         }
       }
@@ -89,7 +87,7 @@ To offer tools, list the extension URI in message.extensions and supply the tool
 }
 ```
 
-Names MUST be unique within a single tools array. Each full definition requires a case-sensitive, nonempty string name, a string description, and an inputSchema for object arguments. Optional timeoutMs MUST be an integer from 1 through 2147483647 milliseconds, inclusive. This range fits signed 32-bit millisecond timers. Reject values outside the range as an invalid delta. It suggests how long the server should allow for a callback. The server MAY cap this value and uses its own default when omitted. Ignore it when both flags are false. Schemas use [JSON Schema 2020-12](https://json-schema.org/draft/2020-12). Implementations MUST reject external schema references and MUST NOT fetch them.
+Names MUST be unique within a single tools array. Each full definition requires a case-sensitive, nonempty string name, a string description, and an inputSchema for object arguments. Optional timeoutMs MUST be an integer from 1 through 2147483647 milliseconds, inclusive. This range fits signed 32-bit millisecond timers. Reject values outside the range as an invalid delta. It suggests how long the server should allow for a callback. The server MAY cap this value and uses its own default when omitted. The deadline has no effect for `fire_and_forget`. Schemas use [JSON Schema 2020-12](https://json-schema.org/draft/2020-12). Implementations MUST reject external schema references and MUST NOT fetch them.
 
 ### Task scope
 
@@ -108,7 +106,7 @@ For example, the value under the extension URI in a follow-up message can replac
         "properties": { "seconds": { "type": "integer" } },
         "required": ["seconds"]
       },
-      "blocking": false,
+      "executionMode": "async",
       "timeoutMs": 60000
     },
     { "name": "toast", "deleted": true }
@@ -146,7 +144,7 @@ data: {"jsonrpc":"2.0","id":"request-1","result":{"statusUpdate":{"taskId":"t1",
 3. Require ROLE_AGENT, message.taskId and message.contextId matching the enclosing update, and the exact extension URI in message.extensions.
 4. Inspect every Part independently. Each Part with `data.type == "client_tool_call"` represents one invocation. A message may contain multiple invocations alongside text and unrelated data. Never execute instructions parsed from text.
 5. For each invocation read definitionMessageId, callId, name and arguments from that part’s data. The application decides which clients should act. A client selected to execute the call checks the registered definition and local permissions.
-6. Use the flags in that definition to decide whether to reply. If execution fails or permission is denied, report failure when a callback is due.
+6. Use the `executionMode` in that definition to decide whether to reply. If execution fails or permission is denied, report failure when a callback is due.
 
 ### Decoded invocation
 
@@ -194,7 +192,7 @@ For example, a single message can include these parts if the timer was offered i
 }
 ```
 
-If the toast has both flags false, only the timer needs a callback.
+If the toast uses `fire_and_forget`, only the timer needs a callback.
 
 Each call MUST carry `definitionMessageId`, the messageId of the client message that supplied this particular tool. Resolve by task, definitionMessageId and name. In the single-timer example m1 supplied the definition and m2 announces the call. Never substitute a newer same-name handler for an unknown definition. If a version is unavailable the client may ignore the call or report failure when the original contract expects a callback. An unanswered call that expects a callback can time out. The result RPC still uses taskId and callId alone.
 
@@ -202,7 +200,7 @@ A notification can reach multiple subscribers. Receiving it does not grant execu
 
 ## 4. ClientTools.SubmitResults
 
-POST one JSON-RPC object to the same endpoint. Put one or more ready outcomes for a single task in `params.results`, even for a single call. Calls can come from different messages. Send results promptly without waiting for unrelated handlers or for the SSE stream to close. Omit calls with both flags false. A top-level JSON-RPC batch is unnecessary.
+POST one JSON-RPC object to the same endpoint. Put one or more ready outcomes for a single task in `params.results`, even for a single call. Calls can come from different messages. Send results promptly without waiting for unrelated handlers or for the SSE stream to close. Omit `fire_and_forget` calls. A top-level JSON-RPC batch is unnecessary.
 
 The [A2A AgentInterface](https://a2a-protocol.org/latest/specification/) routing rule also applies to this extension method. If the selected interface specifies `tenant`, include that value in `params.tenant` alongside `taskId`, just as in `SendStreamingMessage`. The examples assume an interface without `tenant`.
 
@@ -235,7 +233,7 @@ Request body follows. The JSON-RPC method is `ClientTools.SubmitResults`. Each r
 
 Each entry requires a nonempty string `callId` and exactly one of `result` and `error`. Presence matters. Reject an entry with both or neither.
 
-- Success requires `result`. When `returnsResult` is true, any JSON value including null is permitted. For completion only, send `"result": null`.
+- Success requires `result`. Any JSON value, including `null`, is valid. Omitting the field is invalid.
 - Failure requires a nonempty code string in `error`. A reported tool failure is a valid outcome.
 
 ### Acknowledgement
@@ -248,7 +246,7 @@ The server records accepted outcomes before acknowledging them. Match the respon
 
 The server MUST return `result.rejected` on success. It lists each rejection once as `{index, reason}`, in ascending order of zero-based position in `params.results`. All other entries were accepted, including identical retries of retained outcomes. Acceptance does not imply the agent has consumed a result.
 
-For example, the second entry below lacks a call ID. The first reports a completed animation without a value. The third reports a failed timer.
+For example, the second entry below lacks a call ID. The first reports a completed animation with an explicit null result. The third reports a failed timer.
 
 ```json
 {
@@ -283,7 +281,7 @@ Process entries independently in array order. Return the same acknowledgement ev
 
 Each (taskId, callId) identifies one logical call. The server MUST match replies by this pair, regardless of arrival order. At most one outcome can settle a call. A repeat submission MUST NOT replace the accepted outcome or complete the call again. A malformed submission does not settle it.
 
-The callback deadline runs from dispatch. Expiry ends the wait and says nothing about whether the tool ran. Blocking calls must settle or expire before successful task completion. Nonblocking calls do not keep the task alive. A late reply cannot reopen a closed call or task.
+The callback deadline runs from dispatch. Expiry ends the wait and says nothing about whether the tool ran. `sync` calls must settle or expire before successful task completion. `async` and `fire_and_forget` calls do not keep the task alive. A late reply cannot reopen a closed call or task.
 
 The deadline applies to unsettled calls. While the task is active, acknowledge a repeat of a previously accepted outcome even after its deadline. Compare the result or the error code. A success and a failure always conflict. Ignore object member order and whitespace outside strings. Preserve array order and reuse the same numeric representations on retry.
 
@@ -299,8 +297,8 @@ Clients validate arguments against the local definition and enforce local permis
 
 - A toast generates one streamed invocation and zero callback requests.
 - A timer permits another tool call before the timer result arrives.
-- A blocking animation succeeds with `result: null`.
-- A blocking window-size query rejects a missing required result.
+- A `sync` animation succeeds with `result: null`.
+- A `sync` window-size query rejects a missing required result.
 - Two timers can finish in reverse order without exchanging results.
 - Two different replies to one call cannot produce two outcomes.
 - An unauthorized submission leaves the call open for an authorized reply.

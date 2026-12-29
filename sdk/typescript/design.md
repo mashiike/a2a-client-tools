@@ -33,12 +33,12 @@ The Promise returned by invoke describes the duration of the SDK operation. The 
 | InvocationResult discriminator | Additional fields | Resolution point |
 | --- | --- | --- |
 | dispatched | none | Publication accepted, no callback |
-| pending | call_id | Publication accepted, callback expected, nonblocking |
-| completed | result only when requested | Successful blocking completion |
+| pending | call_id | `async` dispatch accepted |
+| completed | result (including null) | Successful `sync` call |
 | failed | error | Validation or dispatch failure, or blocking execution failure |
 | timeout | error | Blocking tool deadline elapsed |
 
-Use a discriminated union. Keep completion promises private. A nonblocking call with a result always resolves to a pending receipt after dispatch, including when completion has already arrived. Direct callers can immediately read the stored outcome via awaitToolCalls. The harness owns scheduling, model exposure and result delivery.
+Use a discriminated union. Keep completion promises private. An `async` call always resolves to a pending receipt after dispatch, including when completion has already arrived. Direct callers can immediately read the stored outcome via awaitToolCalls. The harness owns scheduling, model exposure and result delivery.
 
 Use optional boolean properties with explicit validation and defaults only for missing fields. Preserve false and zero wait budgets. Treat undefined as missing and null as a JSON value. Reject non-JSON output before serialization. Map handler exceptions to sanitized failure outcomes. Reserve rejected SDK promises for local interruption or unusable SDK state.
 

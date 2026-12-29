@@ -60,22 +60,22 @@ Each case starts a fresh task unless specified. Use the extension URI and header
 {"type":"object","properties":{"value":{}},"required":["value"],"additionalProperties":false}
 ```
 
-Use arguments `{"value":{"n":7}}` unless overridden. A test driver holds the handler at a barrier after recording its call ID. On release the handler succeeds with the value when requested, otherwise without a value. A failure release produces code DENIED and message "Denied". Barrier controls and observations belong to the runner, never to the extension. Check causal order using recorded events, avoiding assumptions about network latency.
+Use arguments `{"value":{"n":7}}` unless overridden. A test driver holds the handler at a barrier after recording its call ID. On release the handler returns the value for W02/W04 and explicit null for W03. W01 has no callback. A failure release produces code DENIED and message "Denied". Barrier controls and observations belong to the runner, never to the extension. Check causal order using recorded events, avoiding assumptions about network latency.
 
 For every success case verify the initial Task precedes the WORKING invocation, the URI and identifiers match, and the data part preserves the tool name and arguments. Verify the callback, when due, uses a POST to the same endpoint with method `ClientTools.SubmitResults`, the task and call IDs, and its own request ID echoed by the acknowledgement. Full acceptance returns `{"rejected":[]}`. No tool invocation requires INPUT_REQUIRED. Keep the task open through the assertions, then finish it and drain the stream.
 
-## Four execution modes
+## Three execution modes, four test cases
 
 The last column is a server SDK observation. Never expect these receipts on the wire.
 
-| ID | returnsResult | blocking | Successful callback | Caller observation |
-| --- | --- | --- | --- | --- |
-| W01 | false | false | No POST, including after release | dispatched before release |
-| W02 | true | false | `result` | pending before release, then await returns the value |
-| W03 | false | true | `result: null` | waits, then completed without result |
-| W04 | true | true | `result` | waits, then completed with the value |
+| ID | executionMode | Successful callback | Caller observation |
+| --- | --- | --- | --- |
+| W01 | `fire_and_forget` | No POST, including after release | dispatched before release |
+| W02 | `async` | `result` | pending before release, then await returns the value |
+| W03 | `sync` | `result: null` | waits, then completed with explicit null |
+| W04 | omitted (defaults to `sync`) | `result` | waits, then completed with the value |
 
-For W01/W02 release after observing the receipt. For W03/W04 verify the call is waiting at the barrier, then release it independently. Repeat W04 with both flags omitted. Explicit false must survive serialization.
+For W01/W02 release after observing the receipt. For W03/W04 verify the call is waiting at the barrier, then release it independently. Reject a delta containing an unknown mode, an empty string, a boolean or JSON null.
 
 ## Further wire cases
 

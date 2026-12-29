@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.0.2](https://github.com/mashiike/experimental-ext-client-tools/compare/v0.0.1...v0.0.2) - 2026-12-29
+
+- Link readers to the released v0 specification from the README by @mashiike in https://github.com/mashiike/experimental-ext-client-tools/pull/8
+- Document security reporting and integration precautions by @mashiike in https://github.com/mashiike/experimental-ext-client-tools/pull/9
+- Add section navigation and dark mode to the protocol pages by @mashiike in https://github.com/mashiike/experimental-ext-client-tools/pull/10
+
 ## [v0.0.1](https://github.com/mashiike/experimental-ext-client-tools/commits/v0.0.1) - 2026-12-28
 
 - Run Go race tests, TypeScript tests and the interoperability matrix in CI by @mashiike in https://github.com/mashiike/experimental-ext-client-tools/pull/2

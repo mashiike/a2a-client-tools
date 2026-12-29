@@ -20,11 +20,9 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 )
 
-func boolPtr(value bool) *bool { return &value }
-
 func probe() Definition {
 	return Definition{
-		Name: "probe", Description: "Return a value.", Blocking: boolPtr(false),
+		Name: "probe", Description: "Return a value.", ExecutionMode: ModeAsync,
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{}},"required":["value"]}`),
 	}
 }
@@ -332,9 +330,12 @@ func TestHTTPRetryReplayAndTenant(t *testing.T) {
 	}
 }
 
-func TestCatalogRejectsInvalidSchemaAndFlags(t *testing.T) {
+func TestCatalogRejectsInvalidSchemaAndModes(t *testing.T) {
 	for _, tools := range []string{
-		`[{"name":"x","description":"","inputSchema":{},"blocking":null}]`,
+		`[{"name":"x","description":"","inputSchema":{},"executionMode":null}]`,
+		`[{"name":"x","description":"","inputSchema":{},"executionMode":""}]`,
+		`[{"name":"x","description":"","inputSchema":{},"executionMode":"ASYNC"}]`,
+		`[{"name":"x","description":"","inputSchema":{},"executionMode":false}]`,
 		`[{"name":"x","description":"","inputSchema":{"type":7}}]`,
 		`[{"name":"x","description":"","inputSchema":{"$defs":{"unused":{"$ref":"https://example.invalid/schema"}}}}]`,
 		`[{"name":"x","description":"","inputSchema":{}},{"name":"x","description":"","inputSchema":{}}]`,
@@ -352,7 +353,7 @@ func TestCatalogRejectsInvalidSchemaAndFlags(t *testing.T) {
 
 func TestBlockingInvocationsSettleIndependently(t *testing.T) {
 	d := probe()
-	d.Blocking = nil
+	d.ExecutionMode = ""
 	withSession(t, []Definition{d}, func(s *Session) {
 		events := make(chan invocation, 2)
 		s.emit = func(event a2a.Event, _ error) bool {
@@ -401,7 +402,7 @@ func TestBlockingInvocationsSettleIndependently(t *testing.T) {
 
 func TestDeadlineRejectsLateCallback(t *testing.T) {
 	d := probe()
-	d.Blocking = nil
+	d.ExecutionMode = ""
 	withSession(t, []Definition{d}, func(s *Session) {
 		s.server.defaultTimeout = 5 * time.Millisecond
 		var id string
@@ -449,7 +450,7 @@ func TestSnapshotsAndRetries(t *testing.T) {
 		first := s.Tools()
 		pending := run(first, "pending")
 		changed, added := probe(), probe()
-		changed.ReturnsResult = boolPtr(false)
+		changed.ExecutionMode = ModeFireAndForget
 		added.Name = "added"
 		if err := apply("m2", changed, added); err != nil {
 			t.Fatal(err)
@@ -573,18 +574,16 @@ func TestSubmitResultsPartial(t *testing.T) {
 	})
 }
 
-func TestCompletionWireNull(t *testing.T) {
-	def := probe()
-	def.ReturnsResult = boolPtr(false)
+func TestOutcomePreservesJSON(t *testing.T) {
 	for _, raw := range []string{"", "0", "false", "{}", "null"} {
 		p := Submission{CallID: "c", Result: json.RawMessage(raw)}
-		r, err := p.outcome(def)
-		if (err == nil) != (raw == "null") || r.Value != nil {
+		r, err := p.outcome()
+		if (err == nil) != (raw != "") || string(r.Value) != raw {
 			t.Fatalf("completion %q: %v %v", raw, r, err)
 		}
 	}
 	p := Submission{CallID: "c", Result: json.RawMessage("null"), Error: json.RawMessage("null")}
-	if _, err := p.outcome(def); err == nil {
+	if _, err := p.outcome(); err == nil {
 		t.Fatal("accepted both fields")
 	}
 }

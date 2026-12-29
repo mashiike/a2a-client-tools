@@ -54,7 +54,7 @@ async function setup(catalog: ToolDefinition[], maxMs = 1000) {
 }
 
 test("S01 exposes an outcome accepted during dispatch and still returns pending", async () => {
-  const { sdk, context, bus, events, submit } = await setup([{ ...base, blocking: false }]);
+  const { sdk, context, bus, events, submit } = await setup([{ ...base, executionMode: "async" as const }]);
   bus.on("event", () => submit(events[0]!.callId, { result: null }));
   const receipt = await sdk.invoke(context, bus, base.name, { value: null });
   assert.deepEqual(receipt, { status: "pending", call_id: events[0]!.callId });
@@ -68,7 +68,7 @@ test("S01 exposes an outcome accepted during dispatch and still returns pending"
 });
 
 test("S02 validates groups and returns ordered, repeatable any/all snapshots", async () => {
-  const { sdk, context, bus, submit } = await setup([{ ...base, blocking: false }]);
+  const { sdk, context, bus, submit } = await setup([{ ...base, executionMode: "async" as const }]);
   const first = await sdk.invoke(context, bus, base.name, { value: "a" });
   const second = await sdk.invoke(context, bus, base.name, { value: "b" });
   assert.equal(first.status, "pending");
@@ -94,7 +94,7 @@ test("S02 validates groups and returns ordered, repeatable any/all snapshots", a
 
 test("S03 aborts one waiter, preserves other waiters, and closes outstanding calls", async () => {
   const { sdk, context, bus, events, submit } = await setup([
-    { ...base, blocking: false },
+    { ...base, executionMode: "async" as const },
     { ...base, name: "blocking" }
   ]);
   const receipt = await sdk.invoke(context, bus, base.name, { value: 7 });
@@ -122,7 +122,7 @@ test("S03 aborts one waiter, preserves other waiters, and closes outstanding cal
 });
 
 test("S04 snapshots survive replacement, deletion and delayed retries", async () => {
-  const old = { ...base, blocking: false };
+  const old = { ...base, executionMode: "async" as const };
   const { sdk, context, bus, events, submit } = await setup([old]);
   const first = sdk.snapshot(context);
   const update = async (id: string, changes: unknown) => {
@@ -132,7 +132,7 @@ test("S04 snapshots survive replacement, deletion and delayed retries", async ()
   };
   const receipt = await first.invoke(bus, "probe", { value: 1 });
   assert.ok(receipt.status === "pending");
-  const changed = { ...old, returnsResult: false };
+  const changed = { ...old, executionMode: "fire_and_forget" as const };
   const changes = [changed, { ...base, name: "added" }];
   const rejected = request(changes, true, "task", "rejected");
   sdk.admit(rejected.request, rejected.context, true);
@@ -167,23 +167,27 @@ test("an empty task can acquire tools but a missing task cannot", async () => {
 });
 
 test("S06 dispatch failures yield no handle and blocking waits accept callbacks", async () => {
-  const { sdk, context, bus, events, submit } = await setup([{ ...base, returnsResult: false }]);
+  const { sdk, context, bus, events, submit } = await setup([{ ...base, executionMode: "sync" }]);
   const badBus = new DefaultExecutionEventBus();
   badBus.publish = () => { throw new Error("Dispatch error"); };
   assert.deepEqual(await sdk.invoke(context, badBus, base.name, { value: 7 }), {
     status: "failed", error: "Client tool dispatch failed."
   });
   const invocation = sdk.invoke(context, bus, base.name, { value: 7 });
-  for (const entry of [{}, {result: false}, {result: null, error: null}, {error: null}]) {
+  for (const entry of [{}, {result: null, error: null}, {error: null}]) {
     assert.throws(() => submit(events[0]!.callId, entry), SubmissionError);
   }
   assert.throws(() => submit(events[0]!.callId, { result: null }, { ...positiveScope, owner: "not-owner" }), SubmissionError);
   submit(events[0]!.callId, { result: null });
-  assert.deepEqual(await invocation, { status: "completed" });
+  assert.deepEqual(await invocation, { status: "completed", result: null });
 });
 
 test("invalid initial catalogs and arguments fail before dispatch", async () => {
   const { sdk, context, bus, events } = await setup([base]);
+  for (const executionMode of ["", "ASYNC", null, false, 1, {}]) {
+    const invalid = request([{ ...base, executionMode }]);
+    assert.throws(() => sdk.admit(invalid.request, invalid.context, true), { envelopeCode: -32602 });
+  }
   for (const catalog of [[base, base], [{ ...base, inputSchema: { $ref: "https://example.org/schema" } }], [{ ...base, inputSchema: { type: "bogus" } }]]) {
     const invalid = request(catalog);
     assert.throws(() => sdk.admit(invalid.request, invalid.context, true), { envelopeCode: -32602 });
@@ -203,7 +207,7 @@ test("a missing result leaves the call open and expiry rejects late replies", as
 
 test("fire and forget ignores deadlines and rejects any callback", async () => {
   const { sdk, context, bus, events, submit } = await setup([
-    { ...base, timeoutMs: 1, returnsResult: false, blocking: false }
+    { ...base, timeoutMs: 1, executionMode: "fire_and_forget" }
   ]);
   assert.deepEqual(await sdk.invoke(context, bus, base.name, { value: 7 }), { status: "dispatched" });
   assert.throws(() => submit(events[0]!.callId, {}), SubmissionError);
@@ -221,7 +225,7 @@ test("concurrent registrations preserve independent deltas and isolate inactive 
 });
 
 test("partial acceptance preserves a valid failure and a replay after deadline", async () => {
-  const { sdk, context, bus, events } = await setup([{ ...base, blocking: false }], 100);
+  const { sdk, context, bus, events } = await setup([{ ...base, executionMode: "async" as const }], 100);
   await sdk.invoke(context, bus, "probe", { value: 1 });
   await sdk.invoke(context, bus, "probe", { value: 2 });
   const failed = { callId: events[0]!.callId, error: "X" };

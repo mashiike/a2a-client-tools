@@ -38,7 +38,7 @@ type rpcError struct {
 func (e *rpcError) Error() string { return e.Message }
 
 // Submission is one independent outcome. Set Result to JSON (including null) or Error to a JSON-encoded nonempty code string.
-// Use json.RawMessage("null") for completion only or a JSON null.
+// Use json.RawMessage("null") for an explicit JSON null.
 type Submission struct {
 	CallID string          `json:"callId"`
 	Result json.RawMessage `json:"result,omitempty"`
@@ -245,7 +245,7 @@ func (t *taskScope) submitLocked(params submission) *rpcError {
 	if call.result.Status == "pending" && !time.Now().Before(call.deadline) {
 		t.expire(call)
 	}
-	result, err := params.outcome(call.definition)
+	result, err := params.outcome()
 	if err != nil {
 		return errInvalidSubmission
 	}
@@ -263,15 +263,10 @@ func (t *taskScope) submitLocked(params submission) *rpcError {
 	return nil
 }
 
-func (p submission) outcome(def Definition) (Result, error) {
+func (p submission) outcome() (Result, error) {
 	// RawMessage preserves the distinction between an omitted result and JSON null.
 	if len(p.Result) > 0 && len(p.Error) == 0 {
-		if def.returnsResult() {
-			return Result{Status: "completed", Value: p.Result}, nil
-		}
-		if bytes.Equal(p.Result, []byte("null")) {
-			return Result{Status: "completed"}, nil
-		}
+		return Result{Status: "completed", Value: p.Result}, nil
 	}
 	var f string
 	if len(p.Result) == 0 && json.Unmarshal(p.Error, &f) == nil && f != "" {

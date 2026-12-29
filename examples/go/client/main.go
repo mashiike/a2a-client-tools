@@ -20,19 +20,19 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	truth, falsity := true, false
 	schema := json.RawMessage(`{"type":"object","properties":{"value":{"type":"number"}},"required":["value"],"additionalProperties":false}`)
 	var mu sync.Mutex
 	counts := make(map[string]int)
 	var tools []clienttools.Tool
 	for _, mode := range []struct {
-		name              string
-		returns, blocking *bool
+		name      string
+		execution clienttools.ExecutionMode
 	}{
-		{"toast", &falsity, &falsity}, {"timer", &truth, &falsity}, {"animation", &falsity, &truth}, {"size", nil, nil},
+		{"toast", clienttools.ModeFireAndForget}, {"timer", clienttools.ModeAsync},
+		{"animation", clienttools.ModeSync}, {"size", ""},
 	} {
 		tools = append(tools, clienttools.Tool{
-			Definition: clienttools.Definition{Name: mode.name, Description: "Run " + mode.name + ".", InputSchema: schema, ReturnsResult: mode.returns, Blocking: mode.blocking},
+			Definition: clienttools.Definition{Name: mode.name, Description: "Run " + mode.name + ".", InputSchema: schema, ExecutionMode: mode.execution},
 			Handle: func(ctx context.Context, call clienttools.Call) (json.RawMessage, error) {
 				mu.Lock()
 				counts[call.Name]++
@@ -44,7 +44,10 @@ func main() {
 						return nil, ctx.Err()
 					}
 				}
-				if call.Name == "toast" || call.Name == "animation" {
+				if call.Name == "animation" {
+					return json.RawMessage("null"), nil
+				}
+				if call.Name == "toast" {
 					return nil, nil
 				}
 				var args struct {
@@ -58,7 +61,7 @@ func main() {
 	initial := tools
 	if update {
 		initial = append([]clienttools.Tool(nil), tools[:3]...)
-		initial[1].Definition.Blocking = &truth
+		initial[1].Definition.ExecutionMode = clienttools.ModeSync
 		initial[1].Handle = func(context.Context, clienttools.Call) (json.RawMessage, error) {
 			return nil, fmt.Errorf("unexpected old timer")
 		}

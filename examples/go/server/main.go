@@ -86,7 +86,7 @@ func execute(ctx context.Context, exec *a2asrv.ExecutorContext) iter.Seq2[a2a.Ev
 		}
 		for _, test := range []struct{ name, status, value string }{
 			{"toast", "dispatched", ""},
-			{"animation", "completed", ""},
+			{"animation", "completed", "null"},
 			{"size", "completed", "7"},
 		} {
 			result, err := tools.Invoke(ctx, test.name, args)

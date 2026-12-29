@@ -20,20 +20,27 @@ func Extension() *a2a.AgentExtension {
 	return &a2a.AgentExtension{URI: URI, Description: "Invoke tools provided by the initiating client."}
 }
 
-// Definition is the tool offered on the wire. Nil flags default to true.
+// ExecutionMode controls when Invoke returns and whether the client replies.
+type ExecutionMode string
+
+const (
+	ModeSync          ExecutionMode = "sync"
+	ModeAsync         ExecutionMode = "async"
+	ModeFireAndForget ExecutionMode = "fire_and_forget"
+)
+
+// Definition is the tool offered on the wire. The zero mode defaults to sync.
 type Definition struct {
 	DefinitionMessageID string          `json:"-"`
 	Name                string          `json:"name"`
 	Description         string          `json:"description"`
 	InputSchema         json.RawMessage `json:"inputSchema"`
 	TimeoutMS           *int64          `json:"timeoutMs,omitempty"`
-	ReturnsResult       *bool           `json:"returnsResult,omitempty"`
-	Blocking            *bool           `json:"blocking,omitempty"`
+	ExecutionMode       ExecutionMode   `json:"executionMode,omitempty"`
 }
 
-func (d Definition) returnsResult() bool { return d.ReturnsResult == nil || *d.ReturnsResult }
-func (d Definition) blocking() bool      { return d.Blocking == nil || *d.Blocking }
-func (d Definition) callback() bool      { return d.returnsResult() || d.blocking() }
+func (d Definition) blocking() bool { return d.ExecutionMode == "" || d.ExecutionMode == ModeSync }
+func (d Definition) callback() bool { return d.ExecutionMode != ModeFireAndForget }
 
 func clonePointer[T any](p *T) *T {
 	if p == nil {
@@ -46,8 +53,6 @@ func clonePointer[T any](p *T) *T {
 func (d Definition) clone() Definition {
 	d.InputSchema = bytes.Clone(d.InputSchema)
 	d.TimeoutMS = clonePointer(d.TimeoutMS)
-	d.ReturnsResult = clonePointer(d.ReturnsResult)
-	d.Blocking = clonePointer(d.Blocking)
 	return d
 }
 
@@ -100,6 +105,11 @@ func (offlineSchemaLoader) Load(url string) (any, error) {
 }
 
 func compileDefinition(d Definition) (registered, error) {
+	switch d.ExecutionMode {
+	case "", ModeSync, ModeAsync, ModeFireAndForget:
+	default:
+		return registered{}, errors.New("invalid executionMode")
+	}
 	if d.Name == "" || (d.TimeoutMS != nil && (*d.TimeoutMS <= 0 || *d.TimeoutMS > 2147483647)) {
 		return registered{}, errors.New("invalid tool name or timeout")
 	}
@@ -215,13 +225,14 @@ func parseDelta(message *a2a.Message) (catalog, error) {
 				return catalog{}, fmt.Errorf("tool requires %s", name)
 			}
 		}
-		for _, name := range []string{"returnsResult", "blocking", "timeoutMs"} {
-			if bytes.Equal(fields[name], []byte("null")) {
-				return catalog{}, fmt.Errorf("tool %s cannot be null", name)
-			}
-		}
 		if err := json.Unmarshal(member, &d); err != nil {
 			return catalog{}, err
+		}
+		if fields["executionMode"] != nil && d.ExecutionMode == "" {
+			return catalog{}, errors.New("invalid executionMode")
+		}
+		if bytes.Equal(fields["timeoutMs"], []byte("null")) {
+			return catalog{}, errors.New("tool timeoutMs cannot be null")
 		}
 		d.DefinitionMessageID = message.ID
 		definitions = append(definitions, d)

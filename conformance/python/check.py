@@ -6,17 +6,17 @@ from threading import Event, Condition
 from client import Client
 
 
-def definition(name, **flags):
+def definition(name, **options):
     schema = {"type": "object", "properties": {"value": {"type": "number"}},
               "required": ["value"], "additionalProperties": False}
-    return dict(name=name, description="Run " + name, inputSchema=schema, **flags)
+    return dict(name=name, description="Run " + name, inputSchema=schema, **options)
 
 
 def run(endpoint, mode):
     client = Client(endpoint, timeout=8)
-    toast = definition("toast", blocking=False, returnsResult=False)
-    animation = definition("animation", returnsResult=False)
-    timer = definition("timer", blocking=False)
+    toast = definition("toast", executionMode="fire_and_forget")
+    animation = definition("animation", executionMode="sync")
+    timer = definition("timer", executionMode="async")
     size = definition("size")
     release = Event()
     # In error tests, enforce which POST reaches the example first. Record real ACKs.
@@ -63,6 +63,8 @@ def run(endpoint, mode):
         def handler(args):
             called.append(name)
             assert args == {"value": 7}
+            if name == "animation":
+                return None
             if name == "timer":
                 if not release.wait(4):
                     raise RuntimeError("Stream stalled during timer")

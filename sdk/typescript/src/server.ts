@@ -274,7 +274,7 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
       task.calls.delete(callId);
       return { status: "dispatched" };
     }
-    if (tool.definition.blocking === false) return { status: "pending", call_id: callId };
+    if (tool.definition.executionMode === "async") return { status: "pending", call_id: callId };
 
     expire(call);
     await waitFor([call], () => call.outcome !== undefined, signal === undefined ? {} : { signal });
@@ -294,7 +294,7 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
     const calls: Call[] = [];
     for (const id of call_ids as string[]) {
       const call = task?.calls.get(id);
-      if (!call?.dispatched || call.tool.definition.blocking !== false || call.tool.definition.returnsResult === false) {
+      if (!call?.dispatched || call.tool.definition.executionMode !== "async") {
         return failed("Unknown or ineligible tool call handle.");
       }
       calls.push(call);
@@ -350,11 +350,9 @@ export function createClientTools({ authorize, deadlinePolicy }: ServerOptions) 
     const hasError = Object.hasOwn(params, "error");
     if (hasResult === hasError) invalidSubmission("Expected exactly one of result or error.");
     if (hasResult && isJson(params.result)) {
-      const completionOnly = call.tool.definition.returnsResult === false;
-      if (completionOnly && params.result !== null) invalidSubmission("Expected null for completion.");
       const result = structuredClone(params.result);
       submission = { ...identity, result };
-      outcome = completionOnly ? { status: "completed" } : { status: "completed", result };
+      outcome = { status: "completed", result };
     } else if (hasError && isNonempty(params.error)) {
       submission = { ...identity, error: params.error };
       outcome = failed("Client tool reported an execution failure.");

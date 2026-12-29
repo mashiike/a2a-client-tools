@@ -15,9 +15,9 @@ const inputSchema = {
 };
 const calls = [];
 
-function localTool(name, description, flags, run) {
+function localTool(name, description, options, run) {
   return {
-    definition: { name, description, inputSchema, ...flags },
+    definition: { name, description, inputSchema, ...options },
     handle: async ({ arguments: args }, signal) => {
       assert.deepEqual(args, { value: 7 });
       calls.push(name);
@@ -44,10 +44,10 @@ const request = SendMessageRequest.fromJSON({
   }
 });
 const localTools = [
-  localTool("toast", "Display a notification.", { returnsResult: false, blocking: false }, () => {}),
-  localTool("timer", "Return the value after a delay.", { returnsResult: true, blocking: false },
+  localTool("toast", "Display a notification.", { executionMode: "fire_and_forget" }, () => {}),
+  localTool("timer", "Return the value after a delay.", { executionMode: "async" },
     (value, signal) => delay(200, value, { signal })),
-  localTool("animation", "Play an animation.", { returnsResult: false, blocking: true }, () => {}),
+  localTool("animation", "Play an animation.", { executionMode: "sync" }, () => null),
   localTool("size", "Return the size.", {}, value => value)
 ];
 

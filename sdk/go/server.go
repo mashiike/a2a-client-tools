@@ -460,7 +460,7 @@ func (snap Snapshot) Invoke(ctx context.Context, name string, args json.RawMessa
 	switch {
 	case call == nil:
 		return Result{Status: "dispatched"}, nil
-	case !d.blocking():
+	case d.ExecutionMode == ModeAsync:
 		return Result{Status: "pending", CallID: id}, nil
 	default:
 		return s.wait(ctx, call)

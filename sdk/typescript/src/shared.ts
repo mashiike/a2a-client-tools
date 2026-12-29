@@ -7,13 +7,14 @@ export const SUBMIT_METHOD = "ClientTools.SubmitResults";
 export type Json = null | boolean | number | string | Json[] | JsonObject;
 export interface JsonObject { [key: string]: Json }
 
+export type ExecutionMode = "sync" | "async" | "fire_and_forget";
+
 export interface ToolDefinition {
   name: string;
   description: string;
   inputSchema: JsonObject | boolean;
   timeoutMs?: number;
-  returnsResult?: boolean;
-  blocking?: boolean;
+  executionMode?: ExecutionMode;
 }
 
 export interface ToolCall {
@@ -25,7 +26,7 @@ export interface ToolCall {
   arguments: JsonObject;
 }
 
-export type Completed = { status: "completed"; result?: Json };
+export type Completed = { status: "completed"; result: Json };
 export type Failed = { status: "failed"; error: string };
 export type TimedOut = { status: "timeout"; error: string };
 export type Outcome = Completed | Failed | TimedOut;
@@ -134,11 +135,10 @@ export function compileCatalog(tools: unknown): Map<string, RegisteredTool> {
       !isJson(tool.inputSchema)) {
       throw new TypeError("Invalid or duplicate tool definition.");
     }
-    const { name, description, inputSchema, timeoutMs, returnsResult, blocking } = tool;
+    const { name, description, inputSchema, timeoutMs, executionMode } = tool;
     if ((timeoutMs !== undefined && (typeof timeoutMs !== "number" || !Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2147483647)) ||
-      (returnsResult !== undefined && typeof returnsResult !== "boolean") ||
-      (blocking !== undefined && typeof blocking !== "boolean")) {
-      throw new TypeError("Invalid tool flags or timeout.");
+      (executionMode !== undefined && executionMode !== "sync" && executionMode !== "async" && executionMode !== "fire_and_forget")) {
+      throw new TypeError("Invalid execution mode or timeout.");
     }
     checkReferences(inputSchema);
     // Give each schema its own registry. IDs may legitimately repeat between tools.
@@ -147,8 +147,7 @@ export function compileCatalog(tools: unknown): Map<string, RegisteredTool> {
     const validate = checker.compile(schema);
     const definition: ToolDefinition = { name, description, inputSchema: schema };
     if (timeoutMs !== undefined) definition.timeoutMs = timeoutMs;
-    if (returnsResult !== undefined) definition.returnsResult = returnsResult;
-    if (blocking !== undefined) definition.blocking = blocking;
+    if (executionMode !== undefined) definition.executionMode = executionMode;
     freezeJson(definition);
     catalog.set(name, { definition, validate });
   }
@@ -156,7 +155,7 @@ export function compileCatalog(tools: unknown): Map<string, RegisteredTool> {
 }
 
 export function expectsCallback(tool: ToolDefinition): boolean {
-  return tool.returnsResult !== false || tool.blocking !== false;
+  return tool.executionMode !== "fire_and_forget";
 }
 
 export function failed(error: string): Failed {

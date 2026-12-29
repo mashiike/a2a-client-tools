@@ -8,6 +8,8 @@ This specification is for a client implementing Client Tools over A2A. You need 
 
 This is an independent proposal maintained outside the A2A project. The key words MUST, MUST NOT, SHOULD and MAY have the meanings defined by [BCP 14](https://www.rfc-editor.org/rfc/rfc8174). The [A2A specification](https://a2a-protocol.org/latest/specification/) governs the enclosing messages and transport. All extension fields and the callback method below are proposed here.
 
+For the reasoning behind these choices, see [Why Client Tools?](../rationale/).
+
 ## 1. Execution contract
 
 Each definition declares two optional booleans. Both default independently to true. Use the definition for the requested tool to decide what to send.

@@ -6,7 +6,25 @@
 
 An independent draft extension for A2A 1.0 with experimental Go and TypeScript reference implementations. A client offers local tools when creating a task and can update individual tools on accepted follow-ups. The server requests a call through a WORKING event. When the call needs a reply, the client posts it to the same JSON-RPC endpoint.
 
-[Run the four example pairings](examples/README.md) · [v0 protocol](https://mashiike.github.io/a2a-client-tools/v0/) · [Protocol source on main](docs/v0/index.md) · [SDK behavior](sdk/specification.md) · [Test plan](conformance/README.md)
+[Run the four example pairings](examples/README.md) · [v0 protocol](https://mashiike.github.io/a2a-client-tools/v0/) · [Protocol source on main](docs/v0/index.md) · [SDK behavior](sdk/specification.md) · [Interoperability checks](conformance/README.md)
+
+## How a call works
+
+A browser offers a timer for one task. The agent starts it and keeps working. When the timer fires, the browser sends the result with the task and call IDs. The acknowledgement tells the browser whether the server accepted the result.
+
+![The client offers a timer, runs it on a WORKING request and submits elapsed time while the agent continues processing.](docs/timer-sequence.svg)
+
+The [execution matrix](docs/v0/index.md#1-execution-contract) covers all four combinations of waiting and returning a value.
+
+## Quick start
+
+With Go 1.26, Node.js 20+ and npm, follow the [build steps](examples/README.md#build-and-test). From the repository root, start `.build/server 8080` in one terminal. In another, run:
+
+```sh
+node examples/typescript/client.mjs http://127.0.0.1:8080/a2a
+```
+
+Look for `PASS`, then stop the server with Ctrl+C. To exercise all four pairings after the build, run `node conformance/examples.mjs`.
 
 | Language | SDK | Server | Client |
 | --- | --- | --- | --- |
@@ -18,6 +36,8 @@ The same four tools run in each pairing. The timer gives the server a handle imm
 Invocation Parts carry `definitionMessageId`. Each `ClientTools.SubmitResults` entry carries either `result` (null for completion only) or a nonempty `error` code. Rejections include the entry index and reason. Upgrade clients and servers together. Local SDK statuses are unchanged.
 
 ## Scope
+
+Review the [integration checklist](SECURITY.md#integration-checklist) before connecting a client to a remote agent.
 
 The examples use loopback HTTP and in-memory task state. They assume a single trusted local caller. Before integrating with a service, apply the host's authentication and task authorization to both request paths, enforce device permissions and route callbacks to the process holding the task. A dispatched event does not prove execution. The reference implementations provide no durable replay or distributed coordination.
 
@@ -44,7 +64,7 @@ git remote set-url origin https://github.com/mashiike/a2a-client-tools.git
 
 ## Releases and GitHub Pages
 
-Client Tools starts at `/v0` on A2A 1.0. Release tags such as `v0.0.1` identify
+Client Tools starts at `/v0` on A2A 1.0. [Release tags](https://github.com/mashiike/a2a-client-tools/releases) such as `v0.1.0` identify
 repository snapshots. Compatible releases keep the same extension URI.
 Breaking changes require a new URI under [A2A §4.6.3](https://a2a-protocol.org/latest/specification/#463-extension-versioning-and-compatibility).
 

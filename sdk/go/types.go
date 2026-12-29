@@ -13,7 +13,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-const URI = "https://mashiike.github.io/experimental-ext-client-tools/v0"
+const URI = "https://mashiike.github.io/a2a-client-tools/v0"
 const SubmitMethod = "ClientTools.SubmitResults"
 
 func Extension() *a2a.AgentExtension {

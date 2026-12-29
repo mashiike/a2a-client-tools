@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { SendMessageRequest, TaskState } from "@a2a-js/sdk";
 import { ClientFactory, JsonRpcTransportFactory } from "@a2a-js/sdk/client";
-import { createClientToolsClient, SubmissionRejected } from "@experimental-ext-client-tools/sdk/client";
+import { createClientToolsClient, SubmissionRejected } from "@a2a-client-tools/sdk/client";
 import { makeCard } from "./card.mjs";
 
 const endpoint = process.argv[2] ?? "http://127.0.0.1:8080/a2a";

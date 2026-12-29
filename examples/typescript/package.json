@@ -6,7 +6,7 @@
   "engines": {"node": ">=20"},
   "dependencies": {
     "@a2a-js/sdk": "1.3.0",
-    "@experimental-ext-client-tools/sdk": "file:../../sdk/typescript",
+    "@a2a-client-tools/sdk": "file:../../sdk/typescript",
     "express": "^5.0.0"
   }
 }

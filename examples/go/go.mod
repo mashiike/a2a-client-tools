@@ -1,10 +1,10 @@
-module github.com/mashiike/experimental-ext-client-tools/examples/go
+module github.com/mashiike/a2a-client-tools/examples/go
 
 go 1.26.0
 
 require (
 	github.com/a2aproject/a2a-go/v2 v2.9.0
-	github.com/mashiike/experimental-ext-client-tools/sdk/go v0.0.0
+	github.com/mashiike/a2a-client-tools/sdk/go v0.0.0
 )
 
 require (
@@ -15,4 +15,4 @@ require (
 	golang.org/x/text v0.42.0 // indirect
 )
 
-replace github.com/mashiike/experimental-ext-client-tools/sdk/go => ../../sdk/go
+replace github.com/mashiike/a2a-client-tools/sdk/go => ../../sdk/go

@@ -27,7 +27,7 @@ The server MUST NOT enter TASK_STATE_INPUT_REQUIRED solely to invoke a tool or w
 
 ## 2. Discovery and registration
 
-The extension identifier is `https://mashiike.github.io/experimental-ext-client-tools/v0`. Compare it as an exact string. The URI identifies this draft and need not resolve.
+The extension identifier is `https://mashiike.github.io/a2a-client-tools/v0`. Compare it as an exact string. The URI identifies this draft and need not resolve.
 
 Agent Card excerpt for a server supporting all four combinations on its JSON-RPC interface:
 
@@ -36,7 +36,7 @@ Agent Card excerpt for a server supporting all four combinations on its JSON-RPC
   "capabilities": {
     "streaming": true,
     "extensions": [{
-      "uri": "https://mashiike.github.io/experimental-ext-client-tools/v0",
+      "uri": "https://mashiike.github.io/a2a-client-tools/v0",
       "required": false,
       "description": "Invoke tools provided by the initiating client."
     }]
@@ -48,7 +48,7 @@ Use [A2A extension activation](https://a2a-protocol.org/latest/topics/extensions
 
 ```http
 A2A-Version: 1.0
-A2A-Extensions: https://mashiike.github.io/experimental-ext-client-tools/v0
+A2A-Extensions: https://mashiike.github.io/a2a-client-tools/v0
 Content-Type: application/json
 ```
 
@@ -64,9 +64,9 @@ To offer tools, list the extension URI in message.extensions and supply the tool
       "messageId": "m1",
       "role": "ROLE_USER",
       "parts": [{"text": "Start a three-second timer and tell me how long it ran."}],
-      "extensions": ["https://mashiike.github.io/experimental-ext-client-tools/v0"],
+      "extensions": ["https://mashiike.github.io/a2a-client-tools/v0"],
       "metadata": {
-        "https://mashiike.github.io/experimental-ext-client-tools/v0": {
+        "https://mashiike.github.io/a2a-client-tools/v0": {
           "tools": [{
             "name": "start_timer",
             "description": "Start a local timer and return the elapsed time in milliseconds.",
@@ -133,7 +133,7 @@ The first event establishes the task. The second requests the timer. Both carry 
 ```text
 data: {"jsonrpc":"2.0","id":"request-1","result":{"task":{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING"}}}}
 
-data: {"jsonrpc":"2.0","id":"request-1","result":{"statusUpdate":{"taskId":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING","message":{"messageId":"m2","taskId":"t1","contextId":"c1","role":"ROLE_AGENT","extensions":["https://mashiike.github.io/experimental-ext-client-tools/v0"],"parts":[{"data":{"type":"client_tool_call","definitionMessageId":"m1","callId":"call-1","name":"start_timer","arguments":{"seconds":3}}}]}}}}}
+data: {"jsonrpc":"2.0","id":"request-1","result":{"statusUpdate":{"taskId":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING","message":{"messageId":"m2","taskId":"t1","contextId":"c1","role":"ROLE_AGENT","extensions":["https://mashiike.github.io/a2a-client-tools/v0"],"parts":[{"data":{"type":"client_tool_call","definitionMessageId":"m1","callId":"call-1","name":"start_timer","arguments":{"seconds":3}}}]}}}}}
 
 ```
 
@@ -162,7 +162,7 @@ The server emits a TaskStatusUpdateEvent in TASK_STATE_WORKING. The following is
         "taskId": "t1",
         "contextId": "c1",
         "role": "ROLE_AGENT",
-        "extensions": ["https://mashiike.github.io/experimental-ext-client-tools/v0"],
+        "extensions": ["https://mashiike.github.io/a2a-client-tools/v0"],
         "parts": [{
           "data": {
             "type": "client_tool_call",
@@ -212,7 +212,7 @@ Host: agent.example.org
 Content-Type: application/json
 Accept: application/json
 A2A-Version: 1.0
-A2A-Extensions: https://mashiike.github.io/experimental-ext-client-tools/v0
+A2A-Extensions: https://mashiike.github.io/a2a-client-tools/v0
 ```
 
 Request body follows. The JSON-RPC method is `ClientTools.SubmitResults`. Each request requires its own JSON-RPC id. The taskId and callId correlate the outcome with the invocation independently of that id.

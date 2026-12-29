@@ -9,7 +9,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
-URI = 'https://mashiike.github.io/experimental-ext-client-tools/v0'
+URI = 'https://mashiike.github.io/a2a-client-tools/v0'
 TERMINAL = {'TASK_STATE_' + state for state in ('COMPLETED', 'FAILED', 'CANCELED', 'REJECTED')}
 
 

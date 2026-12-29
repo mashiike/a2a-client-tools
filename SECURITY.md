@@ -4,7 +4,7 @@ Client Tools is an experimental extension. The Go and TypeScript examples assume
 
 ## Report a vulnerability
 
-Open the [Security tab](https://github.com/mashiike/experimental-ext-client-tools/security). If **Report a vulnerability** is available, use it to send a private report. Otherwise, [open an issue](https://github.com/mashiike/experimental-ext-client-tools/issues/new) asking only for a private security contact. Wait for a private channel before sharing details.
+Open the [Security tab](https://github.com/mashiike/a2a-client-tools/security). If **Report a vulnerability** is available, use it to send a private report. Otherwise, [open an issue](https://github.com/mashiike/a2a-client-tools/issues/new) asking only for a private security contact. Wait for a private channel before sharing details.
 
 In the private report, include the affected release or commit, SDK and runtime versions, the expected and observed behavior, and a minimal reproduction with synthetic data. Remove credentials, personal information and real task payloads from logs and traces.
 

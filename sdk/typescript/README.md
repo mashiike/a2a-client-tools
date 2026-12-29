@@ -9,9 +9,9 @@ npm test
 
 | Entry point | Exports |
 | --- | --- |
-| `@experimental-ext-client-tools/sdk` | Extension URI, JSON and tool types, and the `awaitToolCallsDefinition` |
-| `@experimental-ext-client-tools/sdk/client` | Client adapter, local handler and permission hooks, and direct callback submission |
-| `@experimental-ext-client-tools/sdk/server` | Task-scoped catalogs, call dispatch and waits, and Express callback middleware |
+| `@a2a-client-tools/sdk` | Extension URI, JSON and tool types, and the `awaitToolCallsDefinition` |
+| `@a2a-client-tools/sdk/client` | Client adapter, local handler and permission hooks, and direct callback submission |
+| `@a2a-client-tools/sdk/server` | Task-scoped catalogs, call dispatch and waits, and Express callback middleware |
 
 ## Server
 

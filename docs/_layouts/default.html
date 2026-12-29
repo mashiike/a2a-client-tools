@@ -6,13 +6,37 @@
     {% seo %}
     <link rel="stylesheet" href="{{ '/assets/css/style.css' | relative_url }}?v={{ site.github.build_revision }}">
     {% include head-custom.html %}
+    <style>
+      .site-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 2rem; }
+      .site-nav img { display: block; }
+      .draft { margin-right: auto; padding: .15rem .6rem; border: 1px solid currentColor; border-radius: 1rem; font-size: .85rem; }
+      .contents { padding: 1rem; border-left: 3px solid #388bfd; margin-bottom: 2rem; }
+      .contents ul { list-style: none; padding: 0; margin: .5rem 0 0; line-height: 1.8; }
+      .markdown-body h2 { scroll-margin-top: 1rem; }
+      @media (prefers-color-scheme: dark) {
+        body, .markdown-body { background: #0d1117; color: #e6edf3; }
+        a, .markdown-body a { color: #79c0ff; }
+        .markdown-body pre, .markdown-body code, .markdown-body .highlight,
+        .markdown-body table tr:nth-child(2n) { background: #161b22; }
+        .markdown-body table tr { background: #0d1117; }
+        .markdown-body .highlight span { color: inherit; }
+        .markdown-body blockquote { color: #b1bac4; }
+        .markdown-body :is(h1, h2, th, td, tr, blockquote) { border-color: #39424c; }
+      }
+    </style>
   </head>
   <body class="container-lg px-3 my-5">
-    {% unless page.url == '/' or page.url == '/index.html' %}
-    <nav aria-label="Documentation" class="mb-3">
+    {% assign repo = 'https://github.com/mashiike/experimental-ext-client-tools' %}
+    <nav class="site-nav" aria-label="Documentation">
+      {% unless page.url == '/' or page.url == '/index.html' %}
       <a href="{{ '/' | relative_url }}">← Overview</a>
+      {% endunless %}
+      <span class="draft">Draft</span>
+      <a href="{{ repo }}">GitHub</a>
+      <a href="{{ repo }}/releases/latest">
+        <img src="https://img.shields.io/github/v/release/mashiike/experimental-ext-client-tools" alt="Latest release" height="20">
+      </a>
     </nav>
-    {% endunless %}
     <main class="markdown-body">
       {{ content }}
     </main>
@@ -21,6 +45,25 @@
       This site is open source. {% github_edit_link "Improve this page" %}.
     </footer>
     {% endif %}
+    <script>
+      const sections = document.querySelectorAll('main h2[id]');
+      if (sections.length > 1) {
+        const toc = document.createElement('nav');
+        toc.className = 'contents';
+        toc.setAttribute('aria-label', 'On this page');
+        const label = document.createElement('strong');
+        label.textContent = 'On this page';
+        const list = document.createElement('ul');
+        for (const section of sections) {
+          const link = document.createElement('a');
+          link.href = '#' + encodeURIComponent(section.id);
+          link.textContent = section.textContent;
+          list.appendChild(document.createElement('li')).appendChild(link);
+        }
+        toc.append(label, list);
+        sections[0].before(toc);
+      }
+    </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/anchor-js/4.1.0/anchor.min.js" integrity="sha256-lZaRhKri35AyJSypXXs4o6OPFTbTmUoltBbDCbdzegg=" crossorigin="anonymous"></script>
     <script>anchors.add();</script>
   </body>

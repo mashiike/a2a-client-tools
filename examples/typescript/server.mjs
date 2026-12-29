@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { AgentCard, Message, Role, Task, TaskState } from "@a2a-js/sdk";
 import { AgentEvent, DefaultRequestHandler, InMemoryTaskStore } from "@a2a-js/sdk/server";
 import { jsonRpcHandler, UserBuilder } from "@a2a-js/sdk/server/express";
-import { createClientTools } from "@experimental-ext-client-tools/sdk/server";
+import { createClientTools } from "@a2a-client-tools/sdk/server";
 import express from "express";
 import { makeCard } from "./card.mjs";
 

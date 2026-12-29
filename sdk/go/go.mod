@@ -1,4 +1,4 @@
-module github.com/mashiike/experimental-ext-client-tools/sdk/go
+module github.com/mashiike/a2a-client-tools/sdk/go
 
 go 1.26.0
 

@@ -1,7 +1,7 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv";
 
-export const EXTENSION_URI = "https://mashiike.github.io/experimental-ext-client-tools/v0";
+export const EXTENSION_URI = "https://mashiike.github.io/a2a-client-tools/v0";
 export const SUBMIT_METHOD = "ClientTools.SubmitResults";
 
 export type Json = null | boolean | number | string | Json[] | JsonObject;

@@ -1,12 +1,12 @@
 # Client Tools for A2A
 
-[![Verify Client Tools](https://github.com/mashiike/experimental-ext-client-tools/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/mashiike/experimental-ext-client-tools/actions/workflows/verify.yml)
-[![Latest release](https://img.shields.io/github/v/release/mashiike/experimental-ext-client-tools)](https://github.com/mashiike/experimental-ext-client-tools/releases/latest)
+[![Verify Client Tools](https://github.com/mashiike/a2a-client-tools/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/mashiike/a2a-client-tools/actions/workflows/verify.yml)
+[![Latest release](https://img.shields.io/github/v/release/mashiike/a2a-client-tools)](https://github.com/mashiike/a2a-client-tools/releases/latest)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 An independent draft extension for A2A 1.0 with experimental Go and TypeScript reference implementations. A client offers local tools when creating a task and can update individual tools on accepted follow-ups. The server requests a call through a WORKING event. When the call needs a reply, the client posts it to the same JSON-RPC endpoint.
 
-[Run the four example pairings](examples/README.md) · [v0 protocol](https://mashiike.github.io/experimental-ext-client-tools/v0/) · [Protocol source on main](docs/v0/index.md) · [SDK behavior](sdk/specification.md) · [Test plan](conformance/README.md)
+[Run the four example pairings](examples/README.md) · [v0 protocol](https://mashiike.github.io/a2a-client-tools/v0/) · [Protocol source on main](docs/v0/index.md) · [SDK behavior](sdk/specification.md) · [Test plan](conformance/README.md)
 
 | Language | SDK | Server | Client |
 | --- | --- | --- | --- |
@@ -24,6 +24,23 @@ The examples use loopback HTTP and in-memory task state. They assume a single tr
 The language-specific design notes record proposals. For current method signatures see the runnable examples. This project is independent of the A2A maintainers.
 
 [Apache License 2.0](LICENSE)
+
+## Migrating from v0.0.2 and earlier
+
+The repository rename changes the extension identifier from
+`https://mashiike.github.io/experimental-ext-client-tools/v0` to
+`https://mashiike.github.io/a2a-client-tools/v0`. These are distinct identifiers.
+Upgrade client and server together for new tasks and refresh cached Agent Cards.
+Complete existing tasks with the original peers. A repository redirect cannot
+translate extension headers or metadata keys.
+
+Use `github.com/mashiike/a2a-client-tools/sdk/go` for Go imports and
+`@a2a-client-tools/sdk` for the local TypeScript package. Reinstall the
+[examples](examples/README.md) after switching branches. For an existing clone:
+
+```sh
+git remote set-url origin https://github.com/mashiike/a2a-client-tools.git
+```
 
 ## Releases and GitHub Pages
 

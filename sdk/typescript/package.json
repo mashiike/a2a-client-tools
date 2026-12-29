@@ -1,5 +1,5 @@
 {
-  "name": "@experimental-ext-client-tools/sdk",
+  "name": "@a2a-client-tools/sdk",
   "version": "0.1.0",
   "private": true,
   "type": "module",

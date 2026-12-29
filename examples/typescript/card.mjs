@@ -1,5 +1,5 @@
 import { AgentCard } from "@a2a-js/sdk";
-import { EXTENSION_URI } from "@experimental-ext-client-tools/sdk";
+import { EXTENSION_URI } from "@a2a-client-tools/sdk";
 
 export function makeCard(endpoint) {
   return AgentCard.fromJSON({

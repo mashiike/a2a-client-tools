@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
-	"github.com/mashiike/experimental-ext-client-tools/sdk/go"
+	"github.com/mashiike/a2a-client-tools/sdk/go"
 )
 
 func main() {

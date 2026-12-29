@@ -1,6 +1,39 @@
-# Client Tools v0 interoperability test plan
+# Client Tools v0 interoperability checks
 
-**Design only.** The [extension](../docs/v0/index.md) defines the wire contract. The [SDK contract](../sdk/specification.md) defines the local assertions. A third-party implementation can meet the wire contract without exposing either reference API.
+The [verification workflow](../.github/workflows/verify.yml) runs SDK tests and exercises real HTTP and SSE traffic. The numbered scenarios below describe the test plan. A green run covers the assertions in the runners, including selected parts of those scenarios.
+
+## Reproduce the checks
+
+From the repository root, follow [Build and test](../examples/README.md#build-and-test) to build both Go binaries under `.build/`, install the TypeScript dependencies and test the SDKs. Then run the following with Python 3.12 in an activated virtual environment and assertions enabled.
+
+```sh
+node conformance/examples.mjs
+python -m pip install -r conformance/python/requirements.txt
+python conformance/python/run.py
+```
+
+- [Node runner](examples.mjs) starts separate processes for Go and TypeScript in both roles. Expect eight PASS traces, one initial and one update run for each of four pairings. The proxy checks the requests, SSE stream and callbacks.
+- [Python runner](python/run.py) drives both example servers with a separate client. See the [discovery probes](python/probe.py) and [initial, update, failure, null and late cases](python/check.py).
+- [Go](../sdk/go/clienttools_test.go), [TypeScript client](../sdk/typescript/test/client.test.ts) and [TypeScript server](../sdk/typescript/test/server.test.ts) tests exercise local SDK behavior, including the S01–S06 topics.
+
+## Coverage guide
+
+Use this map to find evidence for a scenario. A row may span several tests. An SDK assertion alone cannot establish wire behavior across all four pairings.
+
+| Plan | Automated evidence | Limits |
+| --- | --- | --- |
+| W01–W04 | Node checks toast, timer, animation and size callbacks across all pairs. | Local timing needs separate SDK assertions. |
+| W05–W06 | Node probes missing results. Python submits explicit null and a tool failure for size. | These are separate probes. Failure in every mode remains to be verified. |
+| W07 | Go tests independent blocking calls. | Two nonblocking calls completing in reverse order remain unverified in the matrix. |
+| W08 | Node retries a timer result and sends a conflicting reply. | Checks retention during the active task. |
+| W09 | Both SDK suites check deadline expiry. Python exercises replies after task retirement. | Retirement and expiry are distinct. The full live deadline scenario remains unverified across pairs. |
+| W10–W11 | Node checks updated definitions, invalid catalogs, invalid updates and a forbidden toast callback. SDK tests cover snapshot changes. | The complete deletion and replay sequence remains unverified across pairs. |
+| W12 | Go tests HTTP retry and tenant routing. | The tenant and progress sequence remains unverified across pairs. |
+| W13–W14 | Node combines invocation parts and probes mixed, malformed and empty submissions. SDK tests check rejection indexes. | The proxy constructs the mixed message. Individual probes do not establish every batch permutation. |
+
+## Test plan
+
+The [extension](../docs/v0/index.md) defines the wire contract. The [SDK contract](../sdk/specification.md) defines the local assertions. A third-party implementation can meet the wire contract without exposing either reference API.
 
 ## Scope of each assertion
 
@@ -17,7 +50,7 @@ Run every W case over actual HTTP JSON-RPC and SSE for each pair. Use separate p
 | TypeScript → Go | TG01 | TG02 | TG03 | TG04 |
 | TypeScript → TypeScript | TT01 | TT02 | TT03 | TT04 |
 
-These 16 cases are the baseline. W05–W14 also run in all four directions. Run S cases once per SDK. Report wire and local failures separately. Record pair, case, dependency versions, ordered redacted HTTP/SSE messages, handler counts, local outcomes and the failed assertion. A skipped case is unverified. Passing requires every applicable assertion. A runner watchdog expiry fails the case, never counts as a tool timeout.
+These 16 cases are the baseline. The target matrix also calls for W05–W14 in all four directions. Run S cases once per SDK. Report wire and local failures separately. Record pair, case, dependency versions, ordered redacted HTTP/SSE messages, handler counts, local outcomes and the failed assertion. A skipped case is unverified. Passing requires every applicable assertion. A runner watchdog expiry fails the case, never counts as a tool timeout.
 
 ## Shared scenario
 

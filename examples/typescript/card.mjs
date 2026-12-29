@@ -4,7 +4,7 @@ import { EXTENSION_URI } from "@a2a-client-tools/sdk";
 export function makeCard(endpoint) {
   return AgentCard.fromJSON({
     name: "Client Tools example",
-    description: "Exercises the four client tool execution modes.",
+    description: "Exercises all three client tool execution modes.",
     version: "0.1.0",
     supportedInterfaces: [{ url: endpoint, protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
     capabilities: {

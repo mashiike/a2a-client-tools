@@ -124,7 +124,6 @@ class Client:
                 if mode != 'fire_and_forget':
                     json.dumps(value, allow_nan=False).encode()
                     params['result'] = value
-
         except PermissionError:
             params['error'] = 'DENIED'
         except Exception:

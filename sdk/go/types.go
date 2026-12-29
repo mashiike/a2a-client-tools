@@ -39,7 +39,10 @@ type Definition struct {
 	ExecutionMode       ExecutionMode   `json:"executionMode,omitempty"`
 }
 
-func (d Definition) blocking() bool { return d.ExecutionMode == "" || d.ExecutionMode == ModeSync }
+func (d Definition) blocking() bool {
+	return d.ExecutionMode == "" || d.ExecutionMode == ModeSync
+}
+
 func (d Definition) callback() bool { return d.ExecutionMode != ModeFireAndForget }
 
 func clonePointer[T any](p *T) *T {

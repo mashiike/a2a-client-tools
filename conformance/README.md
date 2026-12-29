@@ -25,7 +25,7 @@ Use this map to find evidence for a scenario. A row may span several tests. An S
 | W01–W04 | Node checks toast, timer, animation and size callbacks across all pairs. | Local timing needs separate SDK assertions. |
 | W05–W06 | Node probes missing results. Python submits explicit null and a tool failure for size. | These are separate probes. Failure in every mode remains to be verified. |
 | W07 | Go tests independent blocking calls. | Two nonblocking calls completing in reverse order remain unverified in the matrix. |
-| W08 | Node retries a timer result and sends a conflicting reply. | Checks retention during the active task. |
+| W08 | Node replays the animation completion and then sends a conflicting error. | Checks retention during the active task. |
 | W09 | Both SDK suites check deadline expiry. Python exercises replies after task retirement. | Retirement and expiry are distinct. The full live deadline scenario remains unverified across pairs. |
 | W10–W11 | Node checks updated definitions, invalid catalogs, invalid updates and a forbidden toast callback. SDK tests cover snapshot changes. | The complete deletion and replay sequence remains unverified across pairs. |
 | W12 | Go tests HTTP retry and tenant routing. | The tenant and progress sequence remains unverified across pairs. |

@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.1.1](https://github.com/mashiike/a2a-client-tools/compare/v0.1.0...v0.1.1) - 2026-12-30
+
+- docs: map the interoperability plan to runnable checks by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/14
+- docs: illustrate a timer call and add quick starts to GitHub and Pages by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/16
+- docs: explain when to use Client Tools and how callbacks fit A2A by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/15
+- feat: simplify Client Tools v0 to three execution modes by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/18
+- docs: explain why Client Tools uses one invocation model and three modes by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/19
+
 ## [v0.1.0](https://github.com/mashiike/a2a-client-tools/compare/v0.0.2...v0.1.0) - 2026-12-29
 
 - refactor!: migrate Client Tools to mashiike/a2a-client-tools by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/12

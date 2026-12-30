@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.1.3](https://github.com/mashiike/a2a-client-tools/compare/v0.1.2...v0.1.3) - 2026-12-30
+
+- feat: adopt the v0.1 extension URI and document versioning and AgentExtension.params by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/22
+
 ## [v0.1.2](https://github.com/mashiike/a2a-client-tools/compare/v0.1.1...v0.1.2) - 2026-12-30
 
 - docs: remove the v0.0.2 migration section from the README by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/20

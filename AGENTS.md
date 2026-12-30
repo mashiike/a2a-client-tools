@@ -27,9 +27,9 @@ Use `TASK_STATE_INPUT_REQUIRED` as a comparison. If the same question arises for
 
 ## Resuming work on Client Tools
 
-Compare the current branch with main in mashiike/a2a-client-tools. Check which files are tracked before relying on local probes, old chat summaries or prebuilt binaries. Start with README.md and docs/v0/index.md, then read sdk/specification.md and the relevant binding tests. Follow examples/README.md for reproducible commands.
+Compare the current branch with main in mashiike/a2a-client-tools. Check which files are tracked before relying on local probes, old chat summaries or prebuilt binaries. Start with README.md and docs/v0.1/index.md, then read sdk/specification.md and the relevant binding tests. Follow examples/README.md for reproducible commands.
 
-Client Tools lets a client offer local actions while an A2A task continues working. Check these v0 distinctions when reviewing changes:
+Client Tools lets a client offer local actions while an A2A task continues working. Check these v0.1 distinctions when reviewing changes:
 
 - Activation is per request. Definitions persist on the task. An accepted, activated follow-up can apply an atomic delta, including during WORKING if the host accepts it. Resuming without a delta preserves the catalog.
 - Keep the selected definitionMessageId for an in-flight call across replacement or deletion. Correlate its outcome by taskId and callId.

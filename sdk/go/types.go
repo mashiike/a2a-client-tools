@@ -1,4 +1,4 @@
-// Package clienttools adds the v0 Client Tools extension to A2A JSON-RPC.
+// Package clienttools adds the v0.1 Client Tools extension to A2A JSON-RPC.
 package clienttools
 
 import (
@@ -13,7 +13,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-const URI = "https://mashiike.github.io/a2a-client-tools/v0"
+const URI = "https://mashiike.github.io/a2a-client-tools/v0.1"
 const SubmitMethod = "ClientTools.SubmitResults"
 
 func Extension() *a2a.AgentExtension {

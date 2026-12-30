@@ -1,6 +1,6 @@
 # TypeScript Client Tools SDK
 
-Node.js 20 or later. The adapter uses the public APIs of [@a2a-js/sdk 1.3.0](https://www.npmjs.com/package/@a2a-js/sdk/v/1.3.0) for A2A 1.0 JSON-RPC and SSE. Use the [wire specification](../../docs/v0/index.md) for protocol details and the [SDK contract](../specification.md) for observable behavior.
+Node.js 20 or later. The adapter uses the public APIs of [@a2a-js/sdk 1.3.0](https://www.npmjs.com/package/@a2a-js/sdk/v/1.3.0) for A2A 1.0 JSON-RPC and SSE. Use the [wire specification](../../docs/v0.1/index.md) for protocol details and the [SDK contract](../specification.md) for observable behavior.
 
 ```sh
 npm ci

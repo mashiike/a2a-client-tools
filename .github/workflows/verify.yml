@@ -84,16 +84,19 @@ jobs:
       - name: Check landing page and protocol output
         run: |
           test -s _site/index.html
-          test -s _site/v0/index.html
+          test -s _site/v0.1/index.html
+          grep -Fq 'href="v0.1/"' _site/index.html
+          grep -Fq 'id="versioning-policy"' _site/v0.1/index.html
+          grep -Fq 'AgentExtension.params' _site/v0.1/index.html
           test -s _site/execution-modes/index.html
           for mode in sync async fire_and_forget; do
             test -s "_site/execution-modes/$mode.svg"
             grep -Fq "$mode.svg" _site/execution-modes/index.html
           done
-          grep -Fq 'executionMode' _site/v0/index.html
-          grep -Fq 'href="/a2a-client-tools/"' _site/v0/index.html
-          grep -Fq 'ClientTools.SubmitResults' _site/v0/index.html
-          grep -Fq 'https://mashiike.github.io/a2a-client-tools/v0' _site/v0/index.html
+          grep -Fq 'executionMode' _site/v0.1/index.html
+          grep -Fq 'href="/a2a-client-tools/"' _site/v0.1/index.html
+          grep -Fq 'ClientTools.SubmitResults' _site/v0.1/index.html
+          grep -Fq 'https://mashiike.github.io/a2a-client-tools/v0.1' _site/v0.1/index.html
 
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.event_name == 'push'

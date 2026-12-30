@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 process.chdir(fileURLToPath(new URL("../", import.meta.url)));
-const uri = "https://mashiike.github.io/a2a-client-tools/v0";
+const uri = "https://mashiike.github.io/a2a-client-tools/v0.1";
 const host = "127.0.0.1";
 const listen = async server => {
   server.listen(0, host);

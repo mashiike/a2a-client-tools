@@ -15,4 +15,4 @@ In the private report, include the affected release or commit, SDK and runtime v
 - On the server, treat tool definitions and results as untrusted input. Match each result to its pending call within the authorized task.
 - Keep secrets out of invocation arguments. Other authorized subscribers may see the same stream.
 
-See the [v0 protocol](docs/v0/index.md) for the trust boundaries and interoperability checks.
+See the [v0.1 protocol](docs/v0.1/index.md) for the trust boundaries and interoperability checks.

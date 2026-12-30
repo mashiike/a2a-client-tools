@@ -1,7 +1,7 @@
 # Go reference SDK
 
 **Go 1.26 · a2a-go/v2 v2.9.0**  
-[Extension](../../docs/v0/index.md) · [SDK contract](../specification.md) · [Conformance](../../conformance/README.md)
+[Extension](../../docs/v0.1/index.md) · [SDK contract](../specification.md) · [Conformance](../../conformance/README.md)
 
 ## Server setup
 

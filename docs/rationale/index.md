@@ -2,7 +2,7 @@
 
 Consider an IDE asking a remote agent to review a change. The IDE can share the selected code, run tests in the workspace and show a desktop notification. These three actions differ in what the agent needs to know and when it needs to know it.
 
-This page explains the design choices behind the [v0 protocol](../v0/). It adds no requirements.
+This page explains the design choices behind the [v0.1 protocol](../v0.1/). It adds no requirements.
 
 ## Why client-defined tools?
 

@@ -1,6 +1,6 @@
 # Three ways to call a client tool
 
-An IDE offers three tools for a code review. Each diagram starts after the task is created. The IDE checks local permissions before running any tool. These are illustrative success paths. The [wire contract](../v0/) defines the messages and failure behavior.
+An IDE offers three tools for a code review. Each diagram starts after the task is created. The IDE checks local permissions before running any tool. These are illustrative success paths. The [wire contract](../v0.1/) defines the messages and failure behavior.
 
 ## sync · Read the selection
 

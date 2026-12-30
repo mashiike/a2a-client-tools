@@ -1,4 +1,4 @@
-# Client Tools v0 interoperability checks
+# Client Tools v0.1 interoperability checks
 
 The [verification workflow](../.github/workflows/verify.yml) runs SDK tests and exercises real HTTP and SSE traffic. The numbered scenarios below describe the test plan. A green run covers the assertions in the runners, including selected parts of those scenarios.
 
@@ -33,7 +33,7 @@ Use this map to find evidence for a scenario. A row may span several tests. An S
 
 ## Test plan
 
-The [extension](../docs/v0/index.md) defines the wire contract. The [SDK contract](../sdk/specification.md) defines the local assertions. A third-party implementation can meet the wire contract without exposing either reference API.
+The [extension](../docs/v0.1/index.md) defines the wire contract. The [SDK contract](../sdk/specification.md) defines the local assertions. A third-party implementation can meet the wire contract without exposing either reference API.
 
 ## Scope of each assertion
 

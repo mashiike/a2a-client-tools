@@ -11,6 +11,10 @@ def inspect_server(base):
     with httpx.Client(trust_env=False, timeout=8) as http:
         card = http.get(base + "/.well-known/agent-card.json").json()
         assert isinstance(card.get("skills"), list) and card["skills"], card
+        extensions = card["capabilities"]["extensions"]
+        matches = [entry for entry in extensions if entry["uri"] == URI]
+        assert len(matches) == 1, extensions
+        assert matches[0].get("params", {}) == {}, matches[0]
         endpoint = card["supportedInterfaces"][0]["url"]
         assert endpoint == base + "/a2a"  # local examples only
         headers = {"A2A-Version": "1.0", "A2A-Extensions": URI, "Accept": "text/event-stream"}

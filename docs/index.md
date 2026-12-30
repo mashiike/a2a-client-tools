@@ -1,10 +1,10 @@
 # A2A Client Tools Extension
 
-**Independent draft · Client Tools v0 · A2A 1.0**
+**Independent draft · Client Tools v0.1 · A2A 1.0**
 
 An A2A client can offer local actions for one task. The agent requests them in WORKING updates, and the client controls execution on its own device.
 
-[Read the v0 protocol](v0/) · [Run the examples](https://github.com/mashiike/a2a-client-tools/blob/main/examples/README.md) · [Latest release](https://github.com/mashiike/a2a-client-tools/releases/latest)
+[Read the v0.1 protocol](v0.1/) · [Run the examples](https://github.com/mashiike/a2a-client-tools/blob/main/examples/README.md) · [Latest release](https://github.com/mashiike/a2a-client-tools/releases/latest)
 
 ## Choose an execution mode
 
@@ -30,6 +30,6 @@ An IDE can offer local tools to a remote reviewer. Each tool definition selects 
 
 ## Versions and status
 
-A2A 1.0 is the core protocol. Client Tools v0 identifies the extension draft. Repository tags such as [v0.1.0](https://github.com/mashiike/a2a-client-tools/releases/tag/v0.1.0) identify releases of the reference implementations. The links to source code above follow the main branch.
+A2A 1.0 is the core protocol. [Client Tools v0.1](v0.1/#versioning-policy) identifies the extension. [Repository releases](https://github.com/mashiike/a2a-client-tools/releases) version the reference implementations independently. The source links above follow the main branch.
 
 This independent project is maintained outside the A2A project and published under [Apache 2.0](https://github.com/mashiike/a2a-client-tools/blob/main/LICENSE).

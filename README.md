@@ -51,23 +51,6 @@ The language-specific design notes record proposals. For current method signatur
 
 [Apache License 2.0](LICENSE)
 
-## Migrating from v0.0.2 and earlier
-
-The repository rename changes the extension identifier from
-`https://mashiike.github.io/experimental-ext-client-tools/v0` to
-`https://mashiike.github.io/a2a-client-tools/v0`. These are distinct identifiers.
-Upgrade client and server together for new tasks and refresh cached Agent Cards.
-Complete existing tasks with the original peers. A repository redirect cannot
-translate extension headers or metadata keys.
-
-Use `github.com/mashiike/a2a-client-tools/sdk/go` for Go imports and
-`@a2a-client-tools/sdk` for the local TypeScript package. Reinstall the
-[examples](examples/README.md) after switching branches. For an existing clone:
-
-```sh
-git remote set-url origin https://github.com/mashiike/a2a-client-tools.git
-```
-
 ## Releases and GitHub Pages
 
 Client Tools starts at `/v0` on A2A 1.0. [Release tags](https://github.com/mashiike/a2a-client-tools/releases) such as `v0.1.0` identify

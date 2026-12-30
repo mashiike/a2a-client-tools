@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.1.2](https://github.com/mashiike/a2a-client-tools/compare/v0.1.1...v0.1.2) - 2026-12-30
+
+- docs: remove the v0.0.2 migration section from the README by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/20
+
 ## [v0.1.1](https://github.com/mashiike/a2a-client-tools/compare/v0.1.0...v0.1.1) - 2026-12-30
 
 - docs: map the interoperability plan to runnable checks by @mashiike in https://github.com/mashiike/a2a-client-tools/pull/14
